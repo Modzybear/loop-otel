@@ -1,0 +1,159 @@
+"""Standalone unit tests for loop-otel SDK (zero private dependencies)."""
+
+from __future__ import annotations
+
+import sqlite3
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import torch
+from torch import nn
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SDK_SRC = REPO_ROOT / "src"
+if str(SDK_SRC) not in sys.path:
+    sys.path.insert(0, str(SDK_SRC))
+
+from loop_otel import (
+    CompositePolicy,
+    ConflictAuditPolicy,
+    InMemoryTraceExporter,
+    JSONLTraceExporter,
+    L0ResidualBridge,
+    L0SessionOntology,
+    LoopSpan,
+    LoopTracer,
+    MultiLoopFaithfulnessReport,
+    NeuralL0ControllerHead,
+    ObservableRDTConfig,
+    ObservableRDTModel,
+    OscillationGuardPolicy,
+    OTLPBridgeExporter,
+    PolicyDecision,
+    RelationType,
+    SimCoTSubspaceInterpreter,
+    SQLiteTraceExporter,
+    ThoughtInterpreterMode,
+)
+
+
+class _TinyLayer(nn.Module):
+    def __init__(self, hidden_size: int) -> None:
+        super().__init__()
+        self.proj = nn.Linear(hidden_size, hidden_size)
+
+    def forward(self, hidden_states: torch.Tensor, **_kwargs: object) -> tuple[torch.Tensor]:
+        return (hidden_states + 0.05 * torch.tanh(self.proj(hidden_states)),)
+
+
+class _TinyCausalLM(nn.Module):
+    def __init__(self, vocab_size: int = 64, hidden_size: int = 32, num_layers: int = 6) -> None:
+        super().__init__()
+        self.config = SimpleNamespace(hidden_size=hidden_size, vocab_size=vocab_size, num_hidden_layers=num_layers)
+        self.embed_tokens = nn.Embedding(vocab_size, hidden_size)
+        self.layers = nn.ModuleList([_TinyLayer(hidden_size) for _ in range(num_layers)])
+        self.norm = nn.LayerNorm(hidden_size)
+        self.lm_head = nn.Linear(hidden_size, vocab_size, bias=False)
+
+
+def test_zero_private_imports() -> None:
+    for py_file in REPO_ROOT.rglob("*.py"):
+        if py_file.name == "test_loop_otel.py":
+            continue
+        text = py_file.read_text(encoding="utf-8")
+        assert "import minirsi" not in text
+        assert "from minirsi" not in text
+
+
+def test_span_exporters_subscribers_and_policies(tmp_path: Path) -> None:
+    mem = InMemoryTraceExporter()
+    jsonl = JSONLTraceExporter(tmp_path / "loop.jsonl")
+    sq = SQLiteTraceExporter(tmp_path / "loop.db")
+    otlp = OTLPBridgeExporter()
+    seen_traces: list[int] = []
+
+    class _Sub:
+        def on_trace_complete(self, spans: list[LoopSpan]) -> None:
+            seen_traces.append(len(spans))
+
+    policy = CompositePolicy(
+        [
+            ConflictAuditPolicy(audit_threshold=0.35, halt_threshold=0.70),
+            OscillationGuardPolicy(oscillation_threshold=0.25, contraction_max=1.05),
+        ]
+    )
+    tracer = LoopTracer(exporters=[mem, jsonl, sq, otlp], policy=policy, subscribers=[_Sub()])
+
+    tid = tracer.new_trace_id()
+    root = tracer.start_span("loop.inference", trace_id=tid)
+    step0 = tracer.start_span(
+        "loop.step[0]",
+        trace_id=tid,
+        parent_span_id=root.span_id,
+        attributes={"l0.conflict_friction": 0.42},
+    )
+    assert tracer.evaluate_policy(step0) == PolicyDecision.TRIGGER_AUDIT
+    step0.finish()
+    step1 = tracer.start_span(
+        "loop.step[1]",
+        trace_id=tid,
+        parent_span_id=root.span_id,
+        attributes={"l0.conflict_friction": 0.78},
+    )
+    assert tracer.evaluate_policy(step1) == PolicyDecision.CONFLICT_HALT
+    step1.finish("ERROR")
+    root.finish("ERROR")
+    tracer.export_trace([root, step0, step1])
+    sq.checkpoint()
+
+    assert seen_traces == [3]
+    assert len((tmp_path / "loop.jsonl").read_text(encoding="utf-8").strip().splitlines()) == 3
+    assert len(mem.latest_trace_otlp()["resourceSpans"][0]["scopeSpans"][0]["spans"]) == 3
+    conn = sqlite3.connect(str(tmp_path / "loop.db"))
+    cnt = conn.execute("SELECT COUNT(*) FROM loop_spans WHERE trace_id = ?", (tid,)).fetchone()[0]
+    conn.close()
+    assert cnt == 3
+    sq.close()
+    assert not (tmp_path / "loop.db-wal").exists() or (tmp_path / "loop.db-wal").stat().st_size == 0
+
+
+def test_observable_model_multi_loop_faithfulness_and_l0() -> None:
+    torch.manual_seed(7)
+    base = _TinyCausalLM()
+    mem = InMemoryTraceExporter()
+    tracer = LoopTracer(exporters=[mem], policy=ConflictAuditPolicy(audit_threshold=0.35, halt_threshold=0.70))
+    model = ObservableRDTModel(
+        base_model=base,
+        config=ObservableRDTConfig(prelude_end=2, loop_end=4, max_loops=4, min_loops_inference=3),
+        thought_interpreter=SimCoTSubspaceInterpreter(hidden_size=32, vocab_size=64, subspace_rank=8, decoder_dim=16, max_loops=4),
+        l0_memory=L0SessionOntology(key_dim=16, value_dim=16),
+        l0_controller=NeuralL0ControllerHead(hidden_size=32, key_dim=16, value_dim=16, mlp_dim=32),
+        l0_bridge=L0ResidualBridge(hidden_size=32, value_dim=16, attn_dim=16),
+        tracer=tracer,
+    )
+    ids = torch.tensor([[1, 2, 3, 4]], dtype=torch.long)
+    out = model(ids, max_loops_override=3, adaptive_halting=False, thought_mode=ThoughtInterpreterMode.SHADOW_PROBE)
+    assert out.loops_executed == 3
+    assert [s["name"] for s in mem.latest_trace()] == [
+        "loop.inference",
+        "loop.prelude",
+        "loop.step[0]",
+        "loop.step[1]",
+        "loop.step[2]",
+        "loop.coda",
+    ]
+
+    # Multi-loop causal faithfulness with orthogonal-complement baseline
+    mrep = model.audit_causal_faithfulness(ids, max_loops=3, perturbation_scale=0.5, audit_all_loops=True)
+    assert isinstance(mrep, MultiLoopFaithfulnessReport)
+    assert len(mrep.per_loop) == 3
+    assert all(r.orthogonal_downstream_kl >= 0.0 for r in mrep.per_loop)
+
+    # L0 DERIVED_FROM invalidation cascade
+    model(ids, max_loops_override=2, adaptive_halting=False, commit_l0_state=True, l0_slot_hint="vpc", l0_relation_type=RelationType.HAS_STATE, l0_value_text="10.0.0.0/16")
+    model(ids, max_loops_override=2, adaptive_halting=False, commit_l0_state=True, l0_slot_hint="subnet", l0_relation_type=RelationType.DERIVED_FROM, l0_derived_from=("vpc",), l0_value_text="10.0.1.0/24")
+    model(ids, max_loops_override=2, adaptive_halting=False, commit_l0_state=True, l0_slot_hint="vpc", l0_relation_type=RelationType.HAS_STATE, l0_value_text="10.1.0.0/16")
+    snap = {s["entity_key"]: s for s in model.l0_memory.snapshot_state()}
+    assert snap["vpc"]["version"] == 2
+    assert snap["subnet"]["stale"] is True
