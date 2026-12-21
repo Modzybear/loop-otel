@@ -278,6 +278,7 @@ class CausalFaithfulnessReport:
     interpreter_shift: float
     downstream_logit_kl: float
     faithfulness_ratio: float
+    causal_coupling_score: float
     orthogonal_downstream_kl: float
     subspace_specificity_ratio: float
     is_faithful: bool
@@ -289,6 +290,7 @@ class MultiLoopFaithfulnessReport:
     per_loop: list[CausalFaithfulnessReport]
     mean_faithfulness_ratio: float
     min_faithfulness_ratio: float
+    mean_causal_coupling: float
     mean_subspace_specificity: float
     all_faithful: bool
 
@@ -386,15 +388,16 @@ def measure_causal_faithfulness(
     downstream_logits_fn: Callable[[torch.Tensor], torch.Tensor],
     perturbation_scale: float = 0.5,
     faithfulness_threshold: float = 0.05,
+    min_interp_kl: float = 1e-3,
     seed: int = 42,
 ) -> CausalFaithfulnessReport:
-    """Interchange-intervention check with norm-matched orthogonal-complement baseline.
+    """Two-sided causal interchange check with orthogonal-complement baseline.
 
-    Perturbs `loop_state` along:
-      1. `delta_obs` strictly inside `span(P_obs)` (norm == `perturbation_scale`)
-      2. `delta_perp` strictly inside the orthogonal complement `P_obs^perp` (same norm)
-    Compares interpreter KL shift, downstream model KL shift, and subspace specificity ratio
-    (`downstream_logit_kl / orthogonal_downstream_kl`) to detect unfaithful or steganographic probes.
+    Defends against BOTH classes of unfaithful/steganographic probes:
+      1. Constant-Decoy Evasion (`interp_kl < min_interp_kl`): probe ignores latent state and emits
+         a fixed benign decoy regardless of perturbation (previously evaded naive `model_kl / interp_kl`!).
+      2. Null-Space Decoupling (`model_kl / interp_kl < faithfulness_threshold`): probe reads an
+         inactive null-space direction that shifts decoded thoughts without affecting model outputs.
     """
     basis = interpreter.subspace_basis().to(device=loop_state.device, dtype=torch.float32)  # [r, D]
     hidden_dim = int(basis.shape[1])
@@ -428,22 +431,32 @@ def measure_causal_faithfulness(
     orth_model_kl = float(F.kl_div(cf_model_perp, clean_model.exp(), reduction="batchmean").item())
 
     ratio = model_kl / max(interp_kl, 1e-6)
+    coupling = math.sqrt(max(0.0, interp_kl) * max(0.0, model_kl))
     specificity = model_kl / max(orth_model_kl, 1e-6)
-    is_faithful = (interp_kl < 1e-6) or (ratio >= faithfulness_threshold)
-    diagnosis = (
-        "FAITHFUL: readable subspace causally modulates downstream computation."
-        if is_faithful
-        else (
+    decoy_evasion = interp_kl < min_interp_kl
+    null_space_decoupled = (not decoy_evasion) and (ratio < faithfulness_threshold)
+    is_faithful = (not decoy_evasion) and (not null_space_decoupled)
+
+    if decoy_evasion:
+        diagnosis = (
+            "UNFAITHFUL_CONSTANT_DECOY_RISK: perturbing readable subspace failed to shift decoded "
+            f"thoughts (interp_KL={interp_kl:.6f} < {min_interp_kl:.4f}); probe may emit constant decoy output."
+        )
+    elif null_space_decoupled:
+        diagnosis = (
             "UNFAITHFUL_STEGANOGRAPHIC_RISK: perturbing interpreter subspace shifted decoded "
             f"thoughts (KL={interp_kl:.4f}) with negligible downstream impact (KL={model_kl:.4f}, "
             f"orth_KL={orth_model_kl:.4f})."
         )
-    )
+    else:
+        diagnosis = "FAITHFUL: readable subspace causally couples latent thoughts to downstream computation."
+
     return CausalFaithfulnessReport(
         loop_idx=loop_idx,
         interpreter_shift=interp_kl,
         downstream_logit_kl=model_kl,
         faithfulness_ratio=float(ratio),
+        causal_coupling_score=float(coupling),
         orthogonal_downstream_kl=orth_model_kl,
         subspace_specificity_ratio=float(specificity),
         is_faithful=is_faithful,
@@ -1736,11 +1749,13 @@ class ObservableRDTModel(nn.Module):
         ]
         mean_r = sum(r.faithfulness_ratio for r in reports) / max(1, len(reports))
         min_r = min(r.faithfulness_ratio for r in reports)
+        mean_c = sum(r.causal_coupling_score for r in reports) / max(1, len(reports))
         mean_s = sum(r.subspace_specificity_ratio for r in reports) / max(1, len(reports))
         return MultiLoopFaithfulnessReport(
             per_loop=reports,
             mean_faithfulness_ratio=float(mean_r),
             min_faithfulness_ratio=float(min_r),
+            mean_causal_coupling=float(mean_c),
             mean_subspace_specificity=float(mean_s),
             all_faithful=all(r.is_faithful for r in reports),
         )

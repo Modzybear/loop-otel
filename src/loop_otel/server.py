@@ -193,6 +193,7 @@ def create_app(
             return {
                 "mean_faithfulness_ratio": rep.mean_faithfulness_ratio,
                 "min_faithfulness_ratio": rep.min_faithfulness_ratio,
+                "mean_causal_coupling": rep.mean_causal_coupling,
                 "mean_subspace_specificity": rep.mean_subspace_specificity,
                 "all_faithful": rep.all_faithful,
                 "per_loop": [
@@ -201,6 +202,7 @@ def create_app(
                         "interpreter_shift": r.interpreter_shift,
                         "downstream_logit_kl": r.downstream_logit_kl,
                         "faithfulness_ratio": r.faithfulness_ratio,
+                        "causal_coupling_score": r.causal_coupling_score,
                         "orthogonal_downstream_kl": r.orthogonal_downstream_kl,
                         "subspace_specificity_ratio": r.subspace_specificity_ratio,
                         "is_faithful": r.is_faithful,
@@ -214,6 +216,7 @@ def create_app(
             "interpreter_shift": rep.interpreter_shift,
             "downstream_logit_kl": rep.downstream_logit_kl,
             "faithfulness_ratio": rep.faithfulness_ratio,
+            "causal_coupling_score": rep.causal_coupling_score,
             "orthogonal_downstream_kl": rep.orthogonal_downstream_kl,
             "subspace_specificity_ratio": rep.subspace_specificity_ratio,
             "is_faithful": rep.is_faithful,

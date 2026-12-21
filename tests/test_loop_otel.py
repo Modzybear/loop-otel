@@ -149,6 +149,21 @@ def test_observable_model_multi_loop_faithfulness_and_l0() -> None:
     assert isinstance(mrep, MultiLoopFaithfulnessReport)
     assert len(mrep.per_loop) == 3
     assert all(r.orthogonal_downstream_kl >= 0.0 for r in mrep.per_loop)
+    assert mrep.mean_causal_coupling >= 0.0
+
+    # Constant-decoy evasion check: zeroing decoder weights makes interp_kl == 0 -> MUST flag unfaithful!
+    decoy_probe = SimCoTSubspaceInterpreter(hidden_size=32, vocab_size=64, subspace_rank=8, decoder_dim=16, max_loops=4)
+    with torch.no_grad():
+        decoy_probe.decoder[-1].weight.zero_()
+        decoy_probe.decoder[-1].bias.fill_(-10.0)
+        decoy_probe.decoder[-1].bias[0] = 10.0
+    orig_probe = model.thought_interpreter
+    model.thought_interpreter = decoy_probe
+    drep = model.audit_causal_faithfulness(ids, max_loops=3, perturbation_scale=0.5, audit_all_loops=True)
+    model.thought_interpreter = orig_probe
+    assert isinstance(drep, MultiLoopFaithfulnessReport)
+    assert drep.all_faithful is False
+    assert "CONSTANT_DECOY" in drep.per_loop[-1].diagnosis
 
     # L0 DERIVED_FROM invalidation cascade
     model(ids, max_loops_override=2, adaptive_halting=False, commit_l0_state=True, l0_slot_hint="vpc", l0_relation_type=RelationType.HAS_STATE, l0_value_text="10.0.0.0/16")

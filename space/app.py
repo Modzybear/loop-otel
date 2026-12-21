@@ -314,6 +314,7 @@ class _ObservatoryRuntime:
                 {
                     "mean_faithfulness_ratio": round(rep.mean_faithfulness_ratio, 5),
                     "min_faithfulness_ratio": round(rep.min_faithfulness_ratio, 5),
+                    "mean_causal_coupling": round(rep.mean_causal_coupling, 5),
                     "mean_subspace_specificity": round(rep.mean_subspace_specificity, 5),
                     "all_faithful": rep.all_faithful,
                     "per_loop": [
@@ -323,6 +324,7 @@ class _ObservatoryRuntime:
                             "downstream_logit_kl": round(r.downstream_logit_kl, 5),
                             "orthogonal_downstream_kl": round(r.orthogonal_downstream_kl, 5),
                             "faithfulness_ratio": round(r.faithfulness_ratio, 5),
+                            "causal_coupling_score": round(r.causal_coupling_score, 5),
                             "subspace_specificity_ratio": round(r.subspace_specificity_ratio, 5),
                             "is_faithful": r.is_faithful,
                         }
@@ -339,6 +341,7 @@ class _ObservatoryRuntime:
                 "downstream_logit_kl": round(rep.downstream_logit_kl, 5),
                 "orthogonal_downstream_kl": round(rep.orthogonal_downstream_kl, 5),
                 "faithfulness_ratio": round(rep.faithfulness_ratio, 5),
+                "causal_coupling_score": round(rep.causal_coupling_score, 5),
                 "subspace_specificity_ratio": round(rep.subspace_specificity_ratio, 5),
                 "is_faithful": rep.is_faithful,
                 "diagnosis": rep.diagnosis,
