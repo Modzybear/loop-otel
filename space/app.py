@@ -89,16 +89,19 @@ class _ObservatoryRuntime:
 
         tok_id = os.environ.get("RDT_BASE_TOKENIZER", "Qwen/Qwen3-4B-Instruct-2507")
         self.tokenizer = AutoTokenizer.from_pretrained(tok_id)
+        use_bf16 = bool(torch.cuda.is_bf16_supported())
+        load_dtype = torch.bfloat16 if use_bf16 else torch.float16
         self.model = load_rdt_model(
             repo,
             device="cuda",
-            dtype=torch.bfloat16,
+            dtype=load_dtype,
             tracer=self.tracer,
             attach_live_l0=True,
         )
         gpu_name = torch.cuda.get_device_name(0)
+        prec_label = "BF16" if use_bf16 else "FP16 (T4 compat)"
         self.status_banner = (
-            f"**Live BF16 Mode ({gpu_name}):** Loaded `{repo}` via `loop-otel` with active OpenTelemetry spans, "
+            f"**Live {prec_label} Mode ({gpu_name}):** Loaded `{repo}` via `loop-otel` with active OpenTelemetry spans, "
             "`ThoughtInterpreter`, and Vector-Native L0 Session Ontology."
         )
 

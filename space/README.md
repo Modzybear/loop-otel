@@ -4,7 +4,7 @@ emoji: 🔭
 colorFrom: blue
 colorTo: indigo
 sdk: gradio
-sdk_version: 4.44.1
+sdk_version: 5.23.1
 app_file: app.py
 suggested_hardware: l4x1
 license: apache-2.0

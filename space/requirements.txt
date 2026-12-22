@@ -1,4 +1,5 @@
-gradio>=4.40.0
+gradio>=5.23.0
+audioop-lts
 torch>=2.3.0
 transformers>=4.48.0
 safetensors>=0.4.3
