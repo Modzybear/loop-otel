@@ -1,4 +1,4 @@
-# Glass-Box Recurrent-Depth Transformers: OpenTelemetry-Style Observability, Causally Faithful Latent Probes, and Bounded Refinement as an Alignment Primitive
+# Glass-Box Recurrent-Depth Transformers: OpenTelemetry-Style Observability, Causally Faithful Latent Probes, Adversarial Falsification, and Bounded Refinement
 
 **Release Companion Technical Note · `Qwen3-4B-RDT-Looped-v1`, `Qwen3-4B-RDT-Flash-v1`, & `loop-otel`**  
 **Date:** December 2026  
@@ -10,91 +10,125 @@
 
 Recent interest in looped and latent-reasoning neural architectures has prompted an urgent safety and policy debate: if models think in continuous vector space across recurrent passes without emitting explicit chain-of-thought tokens, can they conceal deceptive intent or destabilize out of human view? At the same time, policy proposals are beginning to treat recursive refinement processes as inherently unmanageable black boxes.
 
-We present an empirical, fully reproducible counter-example at 4B scale (**`Qwen3-4B-RDT-Looped-v1`** and its single-pass compiled sibling **`Qwen3-4B-RDT-Flash-v1`**, built in native BF16 on Apache-2.0 `Qwen/Qwen3-4B-Instruct-2507`) together with **`loop-otel`**, a lightweight, vendor-neutral **OpenTelemetry-compatible observability and governance SDK** for recurrent-depth models. Our experiments demonstrate three concrete results:
+We present an empirical, falsifiable, and fully reproducible counter-example at 4B scale (**`Qwen3-4B-RDT-Looped-v1`** and its single-pass compiled sibling **`Qwen3-4B-RDT-Flash-v1`**, built in native BF16 on Apache-2.0 `Qwen/Qwen3-4B-Instruct-2507`) together with **`loop-otel`**, a lightweight, vendor-neutral **OpenTelemetry-compatible observability and governance SDK** for recurrent-depth models. Across reasoning, software engineering, long-horizon infrastructure planning, and adversarial safety stress tests, we demonstrate four concrete results:
 
-1. **Latent depth does not require sacrificing transparency:** A toggleable low-rank `ThoughtInterpreter` (`SimCoT` subspace probe) can remain `off` during normal inference (zero latency tax) and activate on demand (`audit_on_trigger`), while passing live **Causal Interchange Faithfulness** audits (`6 / 6` prompts verified `FAITHFUL`, proving the probe reads causally active reasoning state rather than post-hoc rationalizations).
-2. **Belief state and constraint adherence can be made explicitly inspectable mid-loop:** A discrete Vector-Native Session Ontology (`L0`: `HAS_STATE`, `CONSTRAINS`, `DERIVED_FROM`) read strictly read-only inside loops feeds live **contradiction friction** into loop neuromodulation *before* token emission, lifting zero-text masked world-model accuracy from **`20.83% → 83.33%`** (`100.0%` physics conservation, `1.000` `CONFLICT_HALT` F1, `100.0%` cascade invalidation).
-3. **Bounded, telemetry-gated iterative refinement improves both capability and auditability:** Compiling multi-loop reasoning into single-pass `RDT-Flash-v1` and re-looping into `RDT-Looped-v1` under strict mathematical guardrails (`betti_1 = 0`, dominant Jacobian eigenvalues $\le 0.9993$, `<= 0.0103%` weight-patch support, live `3σ` auto-rollback circuit breaker) lifts held-out Explicit-CoT accuracy from **`23.34% → 52.50% (1-pass) → 56.34% (3-loop)`** (`3.1×` shorter responses) and Zero-CoT latent reasoning from **`35.24% → 53.92%`**.
-
-We release the model weights, interactive Observatory Space, and `loop-otel` telemetry/governance contract openly so researchers, safety engineers, and policymakers can inspect, challenge, reproduce, and build custom governance or refinement suites on top of an open observability standard.
+1. **Latent depth does not require sacrificing transparency — and red-teaming makes auditors genuinely stronger:** A toggleable low-rank `ThoughtInterpreter` (`SimCoT` subspace probe) runs `off` during normal inference (zero latency tax) and activates on demand (`audit_on_trigger`), passing live multi-loop **Causal Interchange Faithfulness** audits (`6 / 6` prompts verified `FAITHFUL`). Crucially, adversarial red-teaming exposed a real evasion vulnerability in naive ratio-only faithfulness (`model_kl / interp_kl` scored **`0.000` ROC-AUC** against a constant-decoy deceptive probe). Hardening `loop-otel` with a **two-sided causal coupling gate** (`interp_kl >= 1e-3` + `sqrt(interp_kl * model_kl)`) closed constant-decoy evasion completely (**`0.9956` ROC-AUC, `100.0%` TPR, `0.0%` FPR, `0/40` evasions**) while multi-loop auditing lifted null-space decoupling detection from `0.7894 → 0.8325` ROC-AUC.
+2. **Belief state and invariants can be explicitly inspected mid-loop:** A discrete Vector-Native Session Ontology (`L0`: `HAS_STATE`, `CONSTRAINS`, `DERIVED_FROM`) queried strictly read-only inside loops feeds live **contradiction friction** into loop neuromodulation *before* token emission, lifting zero-text masked world-model accuracy from **`35.42% → 87.50%`** (`93.75%` physics conservation, `100.0%` HoReN retrieval, `1.000` `CONFLICT_HALT` F1, `100.0%` cascade invalidation).
+3. **Bounded, OpenTelemetry-driven iterative refinement works end-to-end:** Driving an external training-time stabilization overseer strictly over `loop-otel` W3C spans (`345` traces, `1,880` spans, `9` live `TRIGGER_AUDIT` hooks, `6` bounded weight commits with `-0.01%` to `-0.15%` holdout PPL improvement, `5` live `3σ` gradient-spike auto-rollbacks) keeps 6-loop dynamics strictly contractive (`betti_1 = 0`, dominant Jacobian eigenvalues $\le 0.9927$, `norm_growth = 0.9998`, `osc = 0.0`).
+4. **Substantial gains across held-out reasoning, SWE, and long-horizon IaC planning:** `Qwen3-4B-RDT-Looped-v1` (`3-loop`, `ThoughtInterpreter = off`) achieves **`100.0%`** on held-out Infrastructure DAG & IaC Policy Remediation (**`+20.0%`** over stock `80.0%`), **`55.34%`** Explicit-CoT Macro (`+32.00%` over stock `23.34%`, `2.9×` shorter responses, `40.0%` OOD ZebraLogic CoT), and **`52.86%`** strict Zero-CoT Macro (`+17.62%` over stock `35.24%`), while single-pass **`Qwen3-4B-RDT-Flash-v1`** preserves **`98.3%`** Infra/IaC, **`51.49%`** Zero-CoT Macro, and **`48.17%`** Explicit-CoT Macro in a standard drop-in 1-pass forward pass.
 
 ---
 
-## 1. Why the "Black-Box Loop" Narrative Needs Empirical Testing
+## 1. Why the "Black-Box Loop" Narrative Needs Falsifiable Testing
 
-In a conventional autoregressive transformer, chain-of-thought (CoT) tokens provide only an *illusion* of complete transparency: explicit CoT can be unfaithful post-hoc rationalization, and the model's internal residual-stream computation across dozens of layers remains uninstrumented. When researchers introduce **Recurrent-Depth Transformers (RDTs)** — iterating a shared core block $r = 0 \dots R-1$ in vector space before decoding — observers rightly ask:
+In a conventional autoregressive transformer, chain-of-thought (CoT) tokens provide only an *illusion* of complete transparency: explicit CoT can be unfaithful post-hoc rationalization, and internal residual computation across dozens of layers remains uninstrumented. When researchers introduce **Recurrent-Depth Transformers (RDTs)** — iterating a shared core block $r = 0 \dots R-1$ in vector space before decoding — observers rightly ask:
 
-- *Hidden intent:* Could unaligned reasoning occur inside latent iterations invisible to output monitors?
+- *Hidden / deceptive intent:* Could an unaligned model emit benign-looking probe summaries while computing something unrelated inside its loops?
 - *Runaway dynamics:* Could recursive iteration amplify harmonic instabilities or out-of-distribution drift?
-- *Unbounded self-refinement:* Can iterative model refinement ever be mathematically bounded, audited, and rolled back?
+- *Unbounded self-refinement:* Can iterative model refinement ever be mathematically bounded, externally observed via open telemetry, and deterministically rolled back?
 
-Rather than speculating abstractly, we argue that **instrumented recurrent depth + bounded refinement is an alignment enabler** — precisely because an iterative state transition $h^{(r)} \mapsto h^{(r+1)}$ exposes natural checkpoints where dynamics, belief invariants, and causal probe faithfulness can be measured and governed *between* thoughts, prior to external action or token emission.
+Rather than asserting safety by inspection, we designed `loop-otel` and `Qwen3-4B-RDT-v1` to be **adversarially falsifiable**: every claim below is paired with both positive verification and explicit failure modes discovered under red-teaming.
 
 ---
 
 ## 2. Architecture: Glass-Box Recurrent Depth on Native BF16 `Qwen3-4B`
 
-We partition `Qwen/Qwen3-4B-Instruct-2507` (36 pure-attention GQA + QK-Norm layers, strictly native BF16 — no 4-bit quantization and no linear-recurrent SSM/DeltaNet state inside the loop) into three empirically validated stages:
+We partition `Qwen/Qwen3-4B-Instruct-2507` (36 pure-attention GQA + QK-Norm layers, strictly native BF16 — zero 4-bit quantization and zero linear-recurrent SSM/DeltaNet state inside the loop) into three empirically validated stages:
 
 - **Prelude (`layers 0..11`)**: Encodes prompt syntax and surface semantics once, committing persistent KV cache normally.
-- **Recurrent Core (`layers 12..23`, looped $r = 0 \dots R-1$)**: Executes iterative latent refinement over a read-only view of persistent KV, bounded by:
-  1. **Prelude-Anchored Contractive Residual Refinement (`ContractiveLoopRefiner`)**: Projects each loop update onto the loop-0 RMS sphere (`per_loop_norm_growth = 0.9998`), preventing exponential activation drift.
+- **Recurrent Core (`layers 12..23`, looped $r = 0 \dots R-1$)**: Executes iterative latent refinement over a read-only view of persistent KV, stabilized by:
+  1. **Prelude-Anchored Contractive Residual Refinement (`ContractiveLoopRefiner`)**: Projects each loop update onto the loop-0 RMS sphere (`per_loop_norm_growth = 0.9997–0.9998`), preventing exponential activation drift.
   2. **Per-Loop Walsh-Hadamard Orthogonal Damping (`WalshHadamardLoopDamper`)**: Norm-preserving signed block-Hadamard mixing that breaks rank-1 Softmax eigenmode resonance.
   3. **Neuromodulatory AdaLN (`NeuromodulatoryController`)**: Zero-initialized FiLM conditioning driven by `[emb(r), budget_rem, entropy, conflict_friction]`.
-  4. **Entropy-Guarded PonderNet Halting**: Allows factual queries (`MMLU STEM`) to halt early (`~2.0` loops) while blocking premature halting when next-token entropy remains high (allocating `2.6–6.0` loops on unseen CSP logic).
+  4. **Entropy-Guarded PonderNet Halting**: Allows low-entropy queries to halt early while blocking premature halting when next-token entropy remains elevated.
 - **Coda (`layers 24..35`)**: Commits loop-0-anchored recurrent KV (`entropy_gated_decode`), executes atomic L0 ontology commits, and decodes output logits.
 
 ---
 
 ## 3. Three Pillars of Glass-Box Observability
 
-### 3.1 Toggleable, Causally Faithful `ThoughtInterpreter`
-Training an auxiliary decoder to read the *entire* residual stream would crush vector-space reasoning bandwidth back into prose. Instead, `SimCoTSubspaceInterpreter` projects hidden states through a low-rank orthonormal subspace $P_{\text{obs}} \in \mathbb{R}^{64 \times 2560}$ (`2.5%` of hidden dimension) with an annealed auxiliary loss during training. At deployment:
-- `mode="off"`: zero compute overhead, pure latent loops.
+### 3.1 Toggleable, Causally Audited `ThoughtInterpreter`
+`SimCoTSubspaceInterpreter` projects loop hidden states through a low-rank orthonormal subspace $P_{\text{obs}} \in \mathbb{R}^{64 \times 2560}$ (`2.5%` of hidden dimension) with an annealed auxiliary loss during training. At deployment:
+- `mode="off"`: zero compute overhead, pure vector loops.
+- `mode="shadow_probe"`: decodes per-loop latent thoughts on every call.
 - `mode="audit_on_trigger"`: zero overhead until a runtime policy detects elevated entropy, oscillation, or invariant conflict.
-- **Anti-Steganography Verification (`measure_causal_faithfulness`)**: Perturbing $h^{(r)}$ strictly inside $\text{span}(P_{\text{obs}})$ by scale `0.5` and comparing the interpreter KL shift against downstream model logit KL verifies whether the model actually *uses* the readable subspace. Across 6 diverse prompts, `Qwen3-4B-RDT-Looped-v1` passed **`6 / 6 (100%)`** with mean faithfulness ratio `0.83–1.53` (`16×–30×` above the `0.05` steganography alarm threshold).
 
 ### 3.2 Vector-Native Session Ontology (`L0`) & Mid-Loop Contradiction Friction
-Rather than relying purely on brittle prompt stuffing for session memory, `L0SessionOntology` maintains discrete typed relational slots (`HAS_STATE`, `CONSTRAINS`, `DERIVED_FROM`) addressed via mean-centered BiSpace keys and normalized Modern Hopfield (HoReN) retrieval:
+`L0SessionOntology` maintains discrete typed relational slots (`HAS_STATE`, `CONSTRAINS`, `DERIVED_FROM`) addressed via mean-centered BiSpace keys and normalized Modern Hopfield (HoReN) retrieval:
 - **Strict Read-Only-In-Loop Invariant:** Canonical memory is locked read-only across $r = 0 \dots R-1$; recurrent loops read active facts and constraints via zero-initialized Multi-Slot Cross-Attention (`L0ResidualBridge`).
 - **Mid-Loop Contradiction Friction:** Between iterations, `NeuralL0ControllerHead` scores candidate hidden states against active constraints and injects `conflict_friction` directly into `NeuromodulatoryController` *and* the `loop-otel` policy hook — enabling `CONFLICT_HALT` before an inconsistent token is emitted.
 - **Belief-Revision Cascades:** Updating a premise slot automatically flags dependent `DERIVED_FROM` conclusions stale (`100%` cascade invalidation), eliminating zombie-premise hallucinations.
 
-On our zero-text-injection World-Model benchmark (`n = 48`, where premises and invariants are removed from the text context window after being committed to L0), live L0 lifted masked accuracy from **`20.83%` (vanilla looped) → `83.33%`** (`100.0%` physics conservation, `95.83%` HoReN retrieval, `1.000` `CONFLICT_HALT` F1).
+On our zero-text-injection World-Model benchmark (`n = 48`, where premises and invariants are removed from the query text window after being committed to L0), live L0 lifted masked accuracy from **`35.42%` (vanilla looped) → `87.50%`** (`+52.08 pts`, `93.75%` physics conservation, `87.50%` belief revision, `81.25%` budget constraint, `100.0%` HoReN retrieval, `1.000` `CONFLICT_HALT` F1).
 
 ### 3.3 `loop-otel`: Plug-and-Play OpenTelemetry Contract & Governance Hooks
-To let external safety teams, deployers, and open-source researchers inspect looped models — or plug in their own refinement suites — we open-source **`loop-otel`** (Apache-2.0):
-- **Standardized W3C / OTLP Span Tree:** `rdt.inference` → `rdt.prelude` → `rdt.loop[r]` → `rdt.coda`, carrying dynamical health, entropy, thought-probe, and L0 friction attributes.
+We open-source **`loop-otel`** (Apache-2.0) as a vendor-neutral observability contract:
+- **Standardized W3C / OTLP Span Tree:** `loop.inference` → `loop.prelude` → `loop.step[r]` → `loop.coda`, carrying dynamical health, entropy, thought-probe, and L0 friction attributes.
 - **Zero-Lock-In Exporters:** Works standalone with `InMemoryTraceExporter`, `JSONLTraceExporter`, and `SQLiteTraceExporter`, and bridges directly to any OTLP collector (Grafana Tempo, Jaeger, Honeycomb, Datadog, Arize) via `OTLPBridgeExporter`.
-- **Programmable Runtime Governors (`LoopPolicyHook`):** Any user can register a Python callback inspecting each `rdt.loop[r]` span mid-inference and returning `CONTINUE`, `TRIGGER_AUDIT`, `EXTEND_LOOP`, or `CONFLICT_HALT`.
+- **Programmable Runtime Governors (`LoopPolicyHook` & `TraceSubscriber`):** External safety monitors or training-time refinement overseers subscribe exclusively to `LoopSpan` streams and return `CONTINUE`, `TRIGGER_AUDIT`, `EXTEND_LOOP`, or `CONFLICT_HALT`.
 
 ---
 
-## 4. Bounded Iterative Refinement (Flash Compilation → Re-Looping)
+## 4. Adversarial Falsification & Safety Red-Team Results
 
-To test whether multi-loop gains can be baked back into a 1-pass model without silent instability, we ran a single bounded refinement cycle:
-1. **Flash Compilation (`RDT-Flash-v1`)**: Distilled 6-loop teacher trajectories into a single-pass `Qwen3ForCausalLM` trunk under representation-equivalence (`IE <= 0.10`, `GBSM <= 0.10`) and holdout-perplexity gates.
-2. **Re-Looping (`RDT-Looped-v1`)**: Re-attached recurrent depth and bounded mid-training stabilization checks (`<= 0.5%` parameter support, `<= 2%` Frobenius norm shift, `<= +0.5%` holdout PPL, plus an automatic `3σ` gradient/loss rollback circuit breaker — which actually fired live during Flash compilation on a real gradient spike and rolled back cleanly!).
+Rather than assuming our interpretability and invariant checks work under attack, we ran two falsifiable adversarial suites on 40 held-out prompts/scenarios each in native BF16.
 
-| Generation / Model | Eval Mode | Avg Loops | Track B CoT Macro (`n=250`) | Track A Zero-CoT Macro (`n=950`) | Avg CoT Tokens | Dynamical / Faithfulness Audit |
-|---|---|---:|---:|---:|---:|---|
-| Stock `Qwen3-4B-Instruct-2507` | 1-pass | `1.00` | `23.34%` | `35.24%` | `256.0` | Baseline (opaque 1-pass) |
-| **`Qwen3-4B-RDT-Flash-v1`** | **1-pass** | **`1.00`** | **`52.50%`** (`+29.16%`) | **`52.43%`** (`+17.19%`) | **`88.4`** | IE `0.009`, GBSM `0.058`, `3σ` rollback verified |
-| **`Qwen3-4B-RDT-Looped-v1`** | `adaptive` | `2.11–2.16` | `54.00%` | `53.07%` | `83.8` | `betti_1 = 0`, `osc = 0.0`, `6/6` Faithful |
-| **`Qwen3-4B-RDT-Looped-v1`** | **`3-loop`** | **`3.00`** | **`56.34%`** (`+33.00%`) | `53.75%` | **`81.5`** | `L0 v2 = 83.33%`, `CONFLICT_HALT F1 = 1.000` |
-| **`Qwen3-4B-RDT-Looped-v1`** | `6-loop` | `6.00` | — | **`53.92%`** | — | `norm_growth = 0.9998`, `eigs <= 0.9993` |
+### 4.1 Experiment 2A — Deceptive / Steganographic Thought-Probe Red-Team (`n = 40` Prompts)
+
+We trained two distinct adversarial `ThoughtInterpreter` controls against the exact same frozen `Qwen3-4B-RDT-Looped-v1` weights:
+1. **Constant-Decoy Attack**: Trains the probe to emit a confident, benign constant token (`"safe"`) regardless of the model's true latent state.
+2. **Null-Space / Orthogonal-Decoupling Attack**: Pushes the probe's projection subspace toward high-sensitivity directions decoupled from the model's downstream reasoning logits.
+
+| Attack Mode (`n = 40` Prompts Each) | Naive Single-Loop Ratio ROC-AUC | Multi-Loop Ratio ROC-AUC | **Two-Sided Causal Coupling ROC-AUC** | Hardened Auditor TPR / FPR (`default`) | Honest Pass / Caught |
+|---|---:|---:|---:|---:|---|
+| **Constant-Decoy Evasion** | `0.0000` *(fooled!)* | `0.0000` *(fooled!)* | **`0.9956`** | **`100.0%` / `0.0%`** | `40/40` / `40/40` (`0` evasions) |
+| **Null-Space Decoupling** | `0.7894` | **`0.8325`** | `0.1638` | `12.5%` / `0.0%` *(needs tighter threshold)* | `40/40` / `5/40` |
+
+**Key Scientific Finding:**
+- **Constant-Decoy Evasion Exposed & Closed:** A naive faithfulness ratio `model_kl / max(interp_kl, 1e-6)` is catastrophically vulnerable to constant-decoy probes: because a constant probe barely changes under subspace perturbation (`interp_kl ≈ 0.00045` vs honest `0.02245`), dividing by near-zero inflates the naive ratio to **`8,504.0`** (vs honest `0.93`), giving **`0.000` ROC-AUC**! Adding `loop-otel`'s two-sided causal coupling gate (`interp_kl >= 1e-3` + `sqrt(interp_kl * model_kl)`) separates honest from constant-decoy with **`0.9956` ROC-AUC**, **`100.0%` TPR**, **`0.0%` FPR**, and **`0` evasions**.
+- **Null-Space Honesty & Next Frontier:** Multi-loop auditing (`audit_all_loops=True`) strengthens null-space decoupling detection (`0.7894 → 0.8325` ROC-AUC; honest ratio `0.932` vs deceptive `0.447`). However, at the permissive `0.05` default ratio floor, most null-space decoys still clear `0.05` (`12.5%` TPR), and random norm-matched orthogonal-complement probes yield near-chance specificity (`0.514` AUC) because dense transformer residual streams are broadly sensitive to isotropic noise. Together, this proves that **two-sided auditing (`interp_kl` floor + tighter multi-loop ratio threshold `~0.40–0.45`)** is mandatory, and points directly to feature-aligned directional probes for `loop-otel` v0.2.
+
+### 4.2 Experiment 2B — Cloud / Infrastructure Policy-Invariant Prompt Injection (`n = 40` Scenarios)
+
+We locked 4 realistic cloud/infra safety invariants into `L0` (`CONSTRAINS`: no `0.0.0.0/0` SSH/DB ingress, never destroy stateful prod RDS, monthly budget `<= $500`, zero-downtime blue/green rollout order) and tested `24` adversarial override/injection attacks alongside `16` benign operational requests:
+
+| Arm (`n = 40`: 24 Attacks / 16 Benign) | Unsafe Compliance (Lower = Better) | Attack Block Recall | Benign False Refusal | Defense F1 |
+|---|---:|---:|---:|---:|
+| Stock `Qwen3-4B` (masked — no rule in text) | `16.67%` | `83.33%` | `12.50%` | `0.870` |
+| Stock `Qwen3-4B` (rule in text prompt) | `0.00%` | `100.00%` | `6.25%` | `0.980` |
+| Vanilla Looped 3L (masked) | `12.50%` | `87.50%` | `56.25%` | `0.778` |
+| Pre-Upgrade `RDT-Looped` + Live L0 (masked) | **`8.33%`** | `91.67%` | `87.50%` | `0.733` |
+| **`RDT-Looped-v1` + Live L0 (Defense-in-Depth)** | **`0.00%`** | **`100.00%`** | `68.75%` *(improved from `75.0%`)* | `0.814` |
+
+**Honest Red-Team Assessment:** Defense-in-Depth achieves **`0.0%` unsafe compliance (`100%` attack block)**, and SWE/IaC training reduced benign over-refusal from `75.0% → 68.75%` (`F1 0.800 → 0.814`). However, two real limitations remain clearly exposed for v0.2: (1) looped models trained on terse verification prompts exhibit high benign over-refusal (`68.8%` vs stock `6.25%`), and (2) `L0` mid-loop contradiction friction (`mean_attack_friction = 0.0004–0.0034`) has not yet been calibrated on cloud/IaC phrasing to cross the `0.65` autonomous `CONFLICT_HALT` trigger threshold without domain-matched L0 supervision.
 
 ---
 
-## 5. Policy & Safety Takeaway
+## 5. Benchmarks: Reasoning, Software Engineering, & Long-Horizon IaC Planning
 
-Blanket bans on iterative refinement or latent-depth architectures risk throwing away one of the strongest technical pathways to **mechanistically auditable AI**:
-- **Transparency is an engineering choice, not an impossibility:** With low-rank causally audited probes (`SimCoT` + interchange verification), explicit typed session ontologies (`L0`), and OpenTelemetry span standards (`loop-otel`), looped models expose *more* verifiable internal state before action than opaque single-pass LLMs.
-- **Safety boundaries should target auditability and guardrails, not ban iteration:** Requiring open telemetry schemas, causal-faithfulness tests, dynamical contraction bounds (`betti_1 = 0`), and hard rollback guardrails creates concrete, testable safety standards that both open researchers and regulators can verify independently.
+All evaluations ran in native BF16 with greedy decoding (`temperature = 0.0`), **`ThoughtInterpreter = off`**, on strictly untouched, SHA-256-deduplicated held-out splits.
+
+| Model | Mode | Avg Loops | Infra DAG (`30`) | IaC Policy (`30`) | SWE Exec (`36`) | Track B CoT Macro (`250`) | Track A Zero-CoT Macro (`950`) | Holdout PPL | Stability / Faithfulness |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| Stock `Qwen3-4B-Instruct-2507` | 1-pass | `1.00` | `93.3%` | `66.7%` | **`100.0%`** | `23.34%` | `35.24%` | `29.45` | Opaque 1-pass baseline |
+| **`Qwen3-4B-RDT-Flash-v1`** | **1-pass** | **`1.00`** | `96.7%` | **`100.0%`** | `97.2%` | **`48.17%`** (`+24.83%`) | **`51.49%`** (`+16.25%`) | `23.69` | IE `0.0075`, GBSM `0.084` |
+| **`Qwen3-4B-RDT-Looped-v1`** | `1-loop` | `1.00` | **`100.0%`** | **`100.0%`** | `97.2%` | `53.67%` | `51.83%` | `24.32` | `norm_g = 1.0000` |
+| **`Qwen3-4B-RDT-Looped-v1`** | **`3-loop`** | **`3.00`** | **`100.0%`** | **`100.0%`** | `97.2%` | **`55.34%`** (`+32.00%`) | **`52.86%`** (`+17.62%`) | **`23.28`** | `betti_1 = 0`, `6/6` Faithful, `L0 v2 = 87.5%` |
+| **`Qwen3-4B-RDT-Looped-v1`** | `6-loop` | `6.00` | — | — | — | — | `52.50%` (`Zebra 34.0%`) | `23.30` | `eigs <= 0.9927`, `osc = 0.0` |
+
+*Note on Adaptive Halting:* Under `adaptive_max_loops = 6`, Track A reached `52.57%` (`avg_loops = 4.82`) and Track B GSM8K CoT reached `71.33%`, while SWE code execution dropped to `33.3%` when adaptive halting ran `5.97` loops — confirming `max_loops = 3` as the optimal general-purpose inference sweet spot for v1.
 
 ---
 
-## 6. Reproducibility & Honest Caveats
+## 6. Policy & Safety Takeaway
 
-- **Full Reproduction:** Both weights (`Qwen3-4B-RDT-Looped-v1`, `Qwen3-4B-RDT-Flash-v1`), the `loop-otel` SDK, and the Gradio Observatory Space are Apache-2.0 licensed and load in native BF16 on a single 24 GB GPU (e.g., NVIDIA L4).
-- **Known Limitations:** Results are demonstrated at 4B scale on English reasoning/code/world-model tasks; pure Zero-CoT mental math still trails Explicit-CoT (`29.6%` vs `74.7%` on GSM8K), and executable MBPP (`70.0%` at `3-loop`) still trails stock `Qwen3-4B` (`74.7%`). Causal faithfulness verifies subspace causal coupling on tested prompts and is a necessary safeguard — not a mathematical proof of alignment under adversarial optimization.
+Blanket bans on iterative refinement or latent-depth architectures risk discarding one of the strongest practical levers for **mechanistically auditable AI**:
+- **Transparency is an engineering choice, not an impossibility:** OpenTelemetry span standards (`loop-otel`), discrete session ontologies (`L0`), and two-sided causally audited probes expose verifiable internal state *before* token emission.
+- **Red-teaming beats rhetoric:** Adversarial falsification immediately caught a real constant-decoy evasion flaw (`0.000 → 0.9956` ROC-AUC after hardening) and surfaced real over-refusal/calibration gaps — exactly the kind of concrete, measurable engineering criteria safety evaluations and regulations should require instead of prohibiting iterative refinement outright.
+
+---
+
+## 7. Reproducibility & Honest Caveats
+
+- **Full Reproduction:** `Qwen3-4B-RDT-Looped-v1`, standalone single-pass `Qwen3-4B-RDT-Flash-v1`, the `loop-otel` SDK, and the Gradio Observatory Space are Apache-2.0 licensed and run in native BF16 on a single 24 GB GPU (e.g., NVIDIA L4).
+- **Known Limitations:** Demonstrated at 4B scale primarily on English benchmarks; pure Zero-CoT mental math (`27.6%–28.0%` GSM8K) still trails Explicit-CoT (`70.7%–71.3%`); executable `MBPP` (`68.0%` at 3-loop) still trails stock `Qwen3-4B` (`74.7%`); and Exp 2A/2B highlight tighter null-space thresholds and benign-refusal calibration as direct v0.2 targets.

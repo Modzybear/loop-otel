@@ -1818,7 +1818,12 @@ def load_rdt_model(
 
         p = Path(snapshot_download(repo_id=str(model_path_or_repo)))
 
-    cfg_file = p / "rdt_config.json" if (p / "rdt_config.json").is_file() else (p / "minirsi_config.json")
+    cfg_file = p / "rdt_config.json"
+    if not cfg_file.is_file():
+        alt = sorted(p.glob("*_config.json"))
+        if not alt:
+            raise FileNotFoundError(f"No rdt_config.json manifest found in {p}")
+        cfg_file = alt[0]
     manifest = json.loads(cfg_file.read_text(encoding="utf-8"))
 
     if base_model is None:
