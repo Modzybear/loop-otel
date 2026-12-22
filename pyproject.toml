@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "loop-otel"
+version = "0.1.0"
+description = "OpenTelemetry-compatible observability, causal faithfulness verification, and runtime governance SDK for Looped / Recurrent-Depth Transformers"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.3.0",
+    "transformers>=4.48.0",
+    "safetensors>=0.4.3",
+    "huggingface_hub>=0.25.0",
+]
+
+[project.optional-dependencies]
+otel = [
+    "opentelemetry-api>=1.25.0",
+    "opentelemetry-sdk>=1.25.0",
+    "opentelemetry-exporter-otlp>=1.25.0",
+]
+serve = [
+    "fastapi>=0.111.0",
+    "uvicorn>=0.30.0",
+    "pydantic>=2.7.0",
+]
+space = [
+    "gradio>=4.40.0",
+    "peft>=0.12.0",
+    "accelerate>=0.33.0",
+]
+peft = [
+    "peft>=0.12.0",
+    "accelerate>=0.33.0",
+]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.5.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"space/app.py" = ["E402"]
+"tests/*.py" = ["E402"]
