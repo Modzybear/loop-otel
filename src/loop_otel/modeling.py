@@ -1610,6 +1610,8 @@ class ObservableRDTModel(nn.Module):
         max_new_tokens: int = 128,
         eos_token_id: int | None = None,
         temperature: float = 0.0,
+        repetition_penalty: float = 1.0,
+        fast_1loop_decode: bool = False,
         max_loops_override: int | None = None,
         adaptive_halting: bool = True,
         thought_mode: ThoughtInterpreterMode = ThoughtInterpreterMode.OFF,
@@ -1621,7 +1623,7 @@ class ObservableRDTModel(nn.Module):
         l0_derived_from: tuple[str, ...] = (),
         l0_value_text: str | None = None,
     ) -> tuple[torch.LongTensor, ObservableRDTOutput]:
-        """Autoregressive generation emitting full OTel spans on prefill and entropy-gated decode."""
+        """Autoregressive generation emitting full OTel spans on prefill and optional entropy-gated decode."""
         self.eval()
         generated = input_ids.clone()
         past_kv = None
@@ -1633,8 +1635,10 @@ class ObservableRDTModel(nn.Module):
             if step_idx == 0:
                 step_override = max_loops_override
                 step_adaptive = adaptive_halting
-            elif self.rdt_config.kv_commit_mode == "entropy_gated_decode" and (
-                max_loops_override is None or max_loops_override > 1
+            elif (
+                not fast_1loop_decode
+                and self.rdt_config.kv_commit_mode == "entropy_gated_decode"
+                and (max_loops_override is None or max_loops_override > 1)
             ):
                 step_override = (
                     self.rdt_config.entropy_decode_loops
@@ -1666,7 +1670,14 @@ class ObservableRDTModel(nn.Module):
             if step_idx == 0:
                 prefill_out = out
             past_kv = out.past_key_values
-            next_logits = out.logits[:, -1, :]
+            next_logits = out.logits[:, -1, :].clone()
+            if repetition_penalty > 1.0:
+                for b_i in range(next_logits.shape[0]):
+                    seen = torch.unique(generated[b_i])
+                    scores = next_logits[b_i, seen]
+                    next_logits[b_i, seen] = torch.where(
+                        scores < 0, scores * repetition_penalty, scores / repetition_penalty
+                    )
             probs_ent = F.softmax(next_logits.float(), dim=-1)
             prev_entropy = float(-(probs_ent * probs_ent.clamp(min=1e-9).log()).sum(dim=-1).mean().item())
             if temperature > 0.0:

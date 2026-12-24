@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -89,17 +90,22 @@ class _ObservatoryRuntime:
 
         tok_id = os.environ.get("RDT_BASE_TOKENIZER", "Qwen/Qwen3-4B-Instruct-2507")
         self.tokenizer = AutoTokenizer.from_pretrained(tok_id)
+        major, _minor = torch.cuda.get_device_capability(0)
+        # Only Ampere+ (SM >= 8.0) has native BF16 Tensor Cores; Turing (T4, SM 7.5) must use FP16!
+        use_bf16 = major >= 8
+        load_dtype = torch.bfloat16 if use_bf16 else torch.float16
         self.model = load_rdt_model(
             repo,
             device="cuda",
-            dtype=torch.bfloat16,
+            dtype=load_dtype,
             tracer=self.tracer,
             attach_live_l0=True,
         )
         gpu_name = torch.cuda.get_device_name(0)
+        prec_label = "Native BF16" if use_bf16 else "Native FP16 (T4 Tensor Cores)"
         self.status_banner = (
-            f"**Live BF16 Mode ({gpu_name}):** Loaded `{repo}` via `loop-otel` with active OpenTelemetry spans, "
-            "`ThoughtInterpreter`, and Vector-Native L0 Session Ontology."
+            f"**Live {prec_label} ({gpu_name}, SM {major}.x):** Loaded `{repo}` via `loop-otel` with active "
+            "OpenTelemetry spans, `ThoughtInterpreter`, and Vector-Native L0 Session Ontology."
         )
 
     def _format_spans_markdown(self, spans: list[dict[str, Any]]) -> str:
@@ -125,6 +131,8 @@ class _ObservatoryRuntime:
         loop_mode: str,
         thought_mode: str,
         use_l0: bool,
+        fast_decode: bool,
+        rep_penalty: float,
         audit_thresh: float,
         halt_thresh: float,
         max_new_tokens: int,
@@ -174,28 +182,44 @@ class _ObservatoryRuntime:
         p_len = int(input_ids.shape[1])
         eos_id = getattr(self.tokenizer, "eos_token_id", None)
 
+        t_f0 = time.perf_counter()
         flash_ids, _ = self.model.generate(
             input_ids,
             max_new_tokens=int(max_new_tokens),
             eos_token_id=eos_id,
+            repetition_penalty=float(rep_penalty),
+            fast_1loop_decode=True,
             max_loops_override=1,
             adaptive_halting=False,
             thought_mode=ThoughtInterpreterMode.OFF,
             use_live_l0=False,
         )
-        flash_text = self.tokenizer.decode(flash_ids[0, p_len:], skip_special_tokens=True).strip()
+        dt_f = max(1e-3, time.perf_counter() - t_f0)
+        n_f = int(flash_ids.shape[1] - p_len)
+        flash_text = (
+            f"{self.tokenizer.decode(flash_ids[0, p_len:], skip_special_tokens=True).strip()}\n\n"
+            f"---\n[{n_f} tok in {dt_f:.1f}s = {n_f / dt_f:.1f} tok/s]"
+        )
 
+        t_l0 = time.perf_counter()
         loop_ids, out = self.model.generate(
             input_ids,
             max_new_tokens=int(max_new_tokens),
             eos_token_id=eos_id,
+            repetition_penalty=float(rep_penalty),
+            fast_1loop_decode=bool(fast_decode),
             max_loops_override=max_loops,
             adaptive_halting=adaptive,
             thought_mode=ThoughtInterpreterMode(thought_mode),
             tokenizer=self.tokenizer,
             use_live_l0=bool(use_l0),
         )
-        loop_text = self.tokenizer.decode(loop_ids[0, p_len:], skip_special_tokens=True).strip()
+        dt_l = max(1e-3, time.perf_counter() - t_l0)
+        n_l = int(loop_ids.shape[1] - p_len)
+        loop_text = (
+            f"{self.tokenizer.decode(loop_ids[0, p_len:], skip_special_tokens=True).strip()}\n\n"
+            f"---\n[{n_l} tok in {dt_l:.1f}s = {n_l / dt_l:.1f} tok/s | prefill loops={out.loops_executed}]"
+        )
 
         spans_md = self._format_spans_markdown([s.to_dict() for s in out.spans])
         if out.thought_output and out.thought_output.active:
@@ -379,15 +403,17 @@ def build_demo() -> gr.Blocks:
                     label="ThoughtInterpreter Mode",
                 )
                 use_l0 = gr.Checkbox(value=True, label="Use Live L0 Session Ontology")
-                max_toks = gr.Slider(16, 512, value=128, step=16, label="Max New Tokens")
+                fast_decode = gr.Checkbox(value=True, label="Fast 1-Loop Decode (Loop on Prefill)")
+                max_toks = gr.Slider(16, 512, value=160, step=16, label="Max New Tokens")
             with gr.Row():
+                rep_penalty = gr.Slider(1.0, 1.30, value=1.08, step=0.02, label="Repetition Penalty")
                 audit_thresh = gr.Slider(0.05, 0.95, value=0.35, step=0.05, label="Policy Audit Friction Threshold")
                 halt_thresh = gr.Slider(0.20, 0.99, value=0.70, step=0.05, label="Policy CONFLICT_HALT Threshold")
             run_btn = gr.Button("Run Side-by-Side Comparison", variant="primary")
 
             with gr.Row():
-                flash_out = gr.Textbox(label="Qwen3-4B-RDT-Flash (1-Pass Baseline)", lines=6)
-                loop_out = gr.Textbox(label="Qwen3-4B-RDT-Looped (Observable Recurrent Depth)", lines=6)
+                flash_out = gr.Textbox(label="Qwen3-4B-RDT-Flash (1-Pass Baseline)", lines=8)
+                loop_out = gr.Textbox(label="Qwen3-4B-RDT-Looped (Observable Recurrent Depth)", lines=8)
 
             thought_out = gr.Markdown(label="ThoughtInterpreter Probe Trajectory")
             spans_out = gr.Markdown(label="OpenTelemetry Span Waterfall")
@@ -396,7 +422,7 @@ def build_demo() -> gr.Blocks:
 
             run_btn.click(
                 rt.run_side_by_side,
-                inputs=[prompt_in, loop_mode, thought_mode, use_l0, audit_thresh, halt_thresh, max_toks],
+                inputs=[prompt_in, loop_mode, thought_mode, use_l0, fast_decode, rep_penalty, audit_thresh, halt_thresh, max_toks],
                 outputs=[flash_out, loop_out, spans_out, thought_out, otlp_out],
             )
 
