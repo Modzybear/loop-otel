@@ -93,9 +93,11 @@ gen_ids, out = model.generate(
 print("Reply:", tokenizer.decode(gen_ids[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True))
 print("Trace ID:", out.trace_id, "| Loops:", out.loops_executed, "| Policy:", out.policy_decision)
 
-# Multi-loop causal faithfulness + orthogonal-complement specificity verification
+# Multi-loop causal faithfulness + Active Randomized Orthogonal-Complement Scrubbing (`sigma = 0.15`)
 report = model.audit_causal_faithfulness(inputs["input_ids"], max_loops=3, audit_all_loops=True)
+scrub_report = model.audit_nullspace_scrubbing(inputs["input_ids"], max_loops=3, sigma=0.15, num_trials=3)
 print(report)
+print(scrub_report)
 ```
 
 ---

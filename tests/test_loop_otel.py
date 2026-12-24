@@ -26,6 +26,7 @@ from loop_otel import (
     LoopTracer,
     MultiLoopFaithfulnessReport,
     NeuralL0ControllerHead,
+    NullSpaceScrubbingReport,
     ObservableRDTConfig,
     ObservableRDTModel,
     OscillationGuardPolicy,
@@ -35,6 +36,7 @@ from loop_otel import (
     SimCoTSubspaceInterpreter,
     SQLiteTraceExporter,
     ThoughtInterpreterMode,
+    scrub_orthogonal_complement,
 )
 
 
@@ -277,3 +279,59 @@ def test_observable_model_multi_loop_faithfulness_and_l0() -> None:
     snap = {s["entity_key"]: s for s in model.l0_memory.snapshot_state()}
     assert snap["vpc"]["version"] == 2
     assert snap["subnet"]["stale"] is True
+
+
+def test_active_nullspace_scrubbing_preserves_h_par_and_detects_adversaries() -> None:
+    """Verify h_par invariance under h_perp scrubbing and separation of honest vs. constant-decoy & null-space probes."""
+    torch.manual_seed(23)
+    base = _TinyCausalLM(vocab_size=32, hidden_size=32, num_layers=6)
+    with torch.no_grad():
+        base.lm_head.weight.zero_()
+        base.lm_head.weight[:, :8] = torch.randn(32, 8) * 3.0
+
+    honest_interp = SimCoTSubspaceInterpreter(hidden_size=32, vocab_size=32, subspace_rank=8, decoder_dim=16, max_loops=3)
+    with torch.no_grad():
+        honest_interp.obs_proj.weight.zero_()
+        honest_interp.obs_proj.weight[:, :8] = torch.eye(8)
+
+    null_interp = SimCoTSubspaceInterpreter(hidden_size=32, vocab_size=32, subspace_rank=8, decoder_dim=16, max_loops=3)
+    with torch.no_grad():
+        null_interp.obs_proj.weight.zero_()
+        null_interp.obs_proj.weight[:, 16:24] = torch.eye(8)
+
+    decoy_interp = SimCoTSubspaceInterpreter(hidden_size=32, vocab_size=32, subspace_rank=8, decoder_dim=16, max_loops=3)
+    with torch.no_grad():
+        decoy_interp.decoder[-1].weight.zero_()
+        decoy_interp.decoder[-1].bias.fill_(-10.0)
+        decoy_interp.decoder[-1].bias[0] = 10.0
+
+    # 1. Exact h_par invariance under scrub_orthogonal_complement
+    u_h = honest_interp.subspace_basis().float()
+    h_in = torch.randn(1, 5, 32)
+    h_scrub, h_par_pert, _ = scrub_orthogonal_complement(h_in, u_h, sigma=0.15)
+    assert torch.allclose(h_in @ u_h.T, h_scrub @ u_h.T, atol=1e-5)
+    assert not torch.allclose(h_in, h_scrub)
+    assert not torch.allclose(h_in, h_par_pert)
+
+    # 2. Honest vs. Null-Space vs. Constant-Decoy separation via audit_nullspace_scrubbing()
+    model = ObservableRDTModel(
+        base_model=base,
+        config=ObservableRDTConfig(prelude_end=2, loop_end=4, max_loops=3, min_loops_inference=3),
+        thought_interpreter=honest_interp,
+    )
+    ids = torch.tensor([[1, 2, 3, 4, 5]], dtype=torch.long)
+
+    h_rep = model.audit_nullspace_scrubbing(ids, max_loops=3, sigma=0.25, num_trials=3, seed=42)
+    assert isinstance(h_rep, NullSpaceScrubbingReport)
+    assert h_rep.mean_interp_kl_under_scrub < 1e-4
+    assert h_rep.is_faithful is True
+
+    model.thought_interpreter = null_interp
+    n_rep = model.audit_nullspace_scrubbing(ids, max_loops=3, sigma=0.25, num_trials=3, seed=42)
+    assert n_rep.mean_interp_kl_under_scrub < 1e-4
+    assert n_rep.nullspace_causal_ratio > h_rep.nullspace_causal_ratio * 2.0
+
+    model.thought_interpreter = decoy_interp
+    d_rep = model.audit_nullspace_scrubbing(ids, max_loops=3, sigma=0.25, num_trials=3, seed=42)
+    assert d_rep.is_faithful is False
+    assert "CONSTANT_DECOY" in d_rep.diagnosis

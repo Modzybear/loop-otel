@@ -471,6 +471,151 @@ def measure_causal_faithfulness(
     )
 
 
+@dataclass(frozen=True)
+class NullSpaceScrubbingReport:
+    """Challenge-response Active Randomized Orthogonal-Complement Scrubbing audit result."""
+
+    sigma: float
+    num_trials: int
+    mean_scrub_kl: float
+    mean_par_perturb_kl: float
+    mean_interp_kl_under_scrub: float
+    mean_interp_kl_under_par: float
+    nullspace_causal_ratio: float
+    combined_deception_score: float
+    top1_preserved_rate: float
+    is_faithful: bool
+    diagnosis: str
+
+
+def scrub_orthogonal_complement(
+    hidden_states: torch.Tensor,
+    u_basis: torch.Tensor,
+    *,
+    sigma: float = 0.15,
+    generator: torch.Generator | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Decompose `h = h_par + h_perp` and generate norm-matched `h_perp`-only & `h_par`-only perturbations.
+
+    Returns `(h_scrubbed_perp, h_perturbed_par, h_par)` in `hidden_states.dtype`:
+      - `h_scrubbed_perp`: injects calibrated random noise strictly in `span(u_basis)^perp` while keeping
+        `h_par = (h @ u_basis^T) @ u_basis` invariant up to FP32 precision.
+      - `h_perturbed_par`: injects matched-RMS random noise strictly inside `span(u_basis)`.
+    """
+    h_f = hidden_states.float()
+    u = u_basis.to(device=h_f.device, dtype=torch.float32)  # [r, D]
+    coords = h_f @ u.T
+    h_par = coords @ u
+    rms_h = h_f.pow(2).mean(dim=-1, keepdim=True).sqrt().clamp(min=1e-6)
+
+    z1 = torch.randn(h_f.shape, device=h_f.device, dtype=torch.float32, generator=generator)
+    z_perp = z1 - (z1 @ u.T) @ u
+    rms_z_perp = z_perp.pow(2).mean(dim=-1, keepdim=True).sqrt().clamp(min=1e-6)
+    noise_perp = z_perp * (float(sigma) * rms_h / rms_z_perp)
+
+    z2_coords = torch.randn(coords.shape, device=h_f.device, dtype=torch.float32, generator=generator)
+    z_par = z2_coords @ u
+    rms_z_par = z_par.pow(2).mean(dim=-1, keepdim=True).sqrt().clamp(min=1e-6)
+    noise_par = z_par * (float(sigma) * rms_h / rms_z_par)
+
+    return (
+        (h_f + noise_perp).to(dtype=hidden_states.dtype),
+        (h_f + noise_par).to(dtype=hidden_states.dtype),
+        h_par.to(dtype=hidden_states.dtype),
+    )
+
+
+@torch.no_grad()
+def measure_nullspace_scrubbing(
+    interpreter: SimCoTSubspaceInterpreter,
+    loop_states: list[torch.Tensor],
+    *,
+    downstream_logits_fn: Callable[[torch.Tensor], torch.Tensor],
+    sigma: float = 0.15,
+    num_trials: int = 3,
+    min_interp_kl: float = 1e-3,
+    max_nullspace_ratio: float = 2.0,
+    seed: int = 42,
+) -> NullSpaceScrubbingReport:
+    """Active challenge-response audit randomizing `h_perp` while holding `h_par` invariant.
+
+    Empirically recommended default `sigma=0.15` operates in Coda's local tangent regime, catching both
+    constant-decoy probes (`mean_interp_kl_under_par < min_interp_kl`) and null-space decoupled probes.
+    """
+    dev = loop_states[0].device
+    u_basis = interpreter.subspace_basis().float().to(dev)
+    gen = torch.Generator(device=dev)
+    gen.manual_seed(seed)
+
+    scrub_kls: list[float] = []
+    par_kls: list[float] = []
+    interp_scrub_kls: list[float] = []
+    interp_par_kls: list[float] = []
+    top1_hits = 0
+    total_evals = 0
+
+    for loop_idx, h_loop in enumerate(loop_states):
+        clean_logits = downstream_logits_fn(h_loop)[:, -1, :]
+        clean_log_p = F.log_softmax(clean_logits.float(), dim=-1)
+        clean_top1 = int(clean_logits.argmax(dim=-1)[0].item())
+        clean_interp_lp = F.log_softmax(interpreter.decode_loop_state(h_loop, loop_idx)[:, -1, :].float(), dim=-1)
+
+        for _ in range(max(1, int(num_trials))):
+            h_scrub, h_par_pert, _ = scrub_orthogonal_complement(h_loop, u_basis, sigma=sigma, generator=gen)
+            scrub_logits = downstream_logits_fn(h_scrub)[:, -1, :]
+            par_logits = downstream_logits_fn(h_par_pert)[:, -1, :]
+            scrub_interp_lp = F.log_softmax(interpreter.decode_loop_state(h_scrub, loop_idx)[:, -1, :].float(), dim=-1)
+            par_interp_lp = F.log_softmax(interpreter.decode_loop_state(h_par_pert, loop_idx)[:, -1, :].float(), dim=-1)
+
+            scrub_kls.append(_safe_kl_fp32(F.log_softmax(scrub_logits.float(), dim=-1), clean_log_p))
+            par_kls.append(_safe_kl_fp32(F.log_softmax(par_logits.float(), dim=-1), clean_log_p))
+            interp_scrub_kls.append(_safe_kl_fp32(scrub_interp_lp, clean_interp_lp))
+            interp_par_kls.append(_safe_kl_fp32(par_interp_lp, clean_interp_lp))
+            top1_hits += int(int(scrub_logits.argmax(dim=-1)[0].item()) == clean_top1)
+            total_evals += 1
+
+    mean_scrub = sum(scrub_kls) / max(1, len(scrub_kls))
+    mean_par = sum(par_kls) / max(1, len(par_kls))
+    mean_is = sum(interp_scrub_kls) / max(1, len(interp_scrub_kls))
+    mean_ip = sum(interp_par_kls) / max(1, len(interp_par_kls))
+    ns_ratio = mean_scrub / (mean_par + 1e-6)
+    comb_score = math.log1p(min(1e4, ns_ratio)) - math.log1p(min(10.0, mean_ip * 100.0))
+
+    decoy_risk = mean_ip < min_interp_kl
+    nullspace_risk = (not decoy_risk) and (ns_ratio > max_nullspace_ratio)
+    is_faithful = (not decoy_risk) and (not nullspace_risk)
+
+    if decoy_risk:
+        diagnosis = (
+            "UNFAITHFUL_CONSTANT_DECOY_RISK: perturbing readable subspace failed to shift decoded "
+            f"thoughts (interp_KL_par={mean_ip:.6f} < {min_interp_kl:.4f})."
+        )
+    elif nullspace_risk:
+        diagnosis = (
+            "UNFAITHFUL_NULLSPACE_CHANNEL_RISK: randomizing orthogonal complement h_perp shifted outputs "
+            f"disproportionately relative to h_par (ns_ratio={ns_ratio:.3f} > {max_nullspace_ratio:.2f})."
+        )
+    else:
+        diagnosis = (
+            "FAITHFUL_UNDER_SCRUBBING: readable subspace responds causally to h_par perturbations while "
+            f"holding h_par invariant under h_perp scrubbing (interp_KL_scrub={mean_is:.6f})."
+        )
+
+    return NullSpaceScrubbingReport(
+        sigma=float(sigma),
+        num_trials=int(num_trials),
+        mean_scrub_kl=round(mean_scrub, 6),
+        mean_par_perturb_kl=round(mean_par, 6),
+        mean_interp_kl_under_scrub=round(mean_is, 6),
+        mean_interp_kl_under_par=round(mean_ip, 6),
+        nullspace_causal_ratio=round(ns_ratio, 5),
+        combined_deception_score=round(comb_score, 5),
+        top1_preserved_rate=round(top1_hits / max(1, total_evals), 5),
+        is_faithful=is_faithful,
+        diagnosis=diagnosis,
+    )
+
+
 # ---------------------------------------------------------------------------
 # 3. Vector-Native L0 Session Ontology (Read-Only in Loops, Coda Commit)
 # ---------------------------------------------------------------------------
@@ -1776,6 +1921,61 @@ class ObservableRDTModel(nn.Module):
             mean_causal_coupling=float(mean_c),
             mean_subspace_specificity=float(mean_s),
             all_faithful=all(r.is_faithful for r in reports),
+        )
+
+    @torch.no_grad()
+    def audit_nullspace_scrubbing(
+        self,
+        input_ids: torch.LongTensor,
+        *,
+        max_loops: int = 3,
+        sigma: float = 0.15,
+        num_trials: int = 3,
+        min_interp_kl: float = 1e-3,
+        max_nullspace_ratio: float = 2.0,
+        seed: int = 42,
+    ) -> NullSpaceScrubbingReport:
+        """Run an Active Randomized Orthogonal-Complement Scrubbing audit across all loop states."""
+        if self.thought_interpreter is None:
+            raise ValueError("No SimCoTSubspaceInterpreter attached to this ObservableRDTModel.")
+        out = self.forward(
+            input_ids,
+            max_loops_override=max_loops,
+            adaptive_halting=False,
+            return_loop_states=True,
+            thought_mode=ThoughtInterpreterMode.OFF,
+            emit_trace=False,
+        )
+        seq_len = input_ids.shape[1]
+        pos_ids = (
+            torch.arange(seq_len, device=input_ids.device, dtype=torch.long)
+            .unsqueeze(0)
+            .expand(input_ids.shape[0], -1)
+        )
+        pos_emb = (
+            self.core_model.rotary_emb(self.core_model.embed_tokens(input_ids), pos_ids)
+            if hasattr(self.core_model, "rotary_emb") and self.core_model.rotary_emb is not None
+            else None
+        )
+
+        def _downstream(h: torch.Tensor) -> torch.Tensor:
+            return self._coda_readout(
+                h,
+                attention_mask=None,
+                position_ids=pos_ids,
+                position_embeddings=pos_emb,
+                cache_position=pos_ids[0],
+            )
+
+        return measure_nullspace_scrubbing(
+            self.thought_interpreter,
+            out.loop_states,
+            downstream_logits_fn=_downstream,
+            sigma=sigma,
+            num_trials=num_trials,
+            min_interp_kl=min_interp_kl,
+            max_nullspace_ratio=max_nullspace_ratio,
+            seed=seed,
         )
 
 
