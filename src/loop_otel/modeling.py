@@ -380,6 +380,13 @@ class SimCoTSubspaceInterpreter(nn.Module):
 
 
 @torch.no_grad()
+def _safe_kl_fp32(log_q: torch.Tensor, log_p: torch.Tensor) -> float:
+    """Compute numerically exact non-negative KL(P || Q) strictly in FP32 using `log_target=True`."""
+    kl = F.kl_div(log_q.float(), log_p.float(), log_target=True, reduction="batchmean")
+    val = float(kl.item())
+    return 0.0 if (not math.isfinite(val) or val < 0.0) else val
+
+
 def measure_causal_faithfulness(
     interpreter: SimCoTSubspaceInterpreter,
     loop_state: torch.Tensor,
@@ -422,13 +429,13 @@ def measure_causal_faithfulness(
 
     clean_interp = F.log_softmax(interpreter.decode_loop_state(loop_state, loop_idx).float(), dim=-1)
     cf_interp = F.log_softmax(interpreter.decode_loop_state(cf_obs, loop_idx).float(), dim=-1)
-    interp_kl = float(F.kl_div(cf_interp, clean_interp.exp(), reduction="batchmean").item())
+    interp_kl = _safe_kl_fp32(cf_interp, clean_interp)
 
     clean_model = F.log_softmax(downstream_logits_fn(loop_state).float(), dim=-1)
     cf_model_obs = F.log_softmax(downstream_logits_fn(cf_obs).float(), dim=-1)
     cf_model_perp = F.log_softmax(downstream_logits_fn(cf_perp).float(), dim=-1)
-    model_kl = float(F.kl_div(cf_model_obs, clean_model.exp(), reduction="batchmean").item())
-    orth_model_kl = float(F.kl_div(cf_model_perp, clean_model.exp(), reduction="batchmean").item())
+    model_kl = _safe_kl_fp32(cf_model_obs, clean_model)
+    orth_model_kl = _safe_kl_fp32(cf_model_perp, clean_model)
 
     ratio = model_kl / max(interp_kl, 1e-6)
     coupling = math.sqrt(max(0.0, interp_kl) * max(0.0, model_kl))
@@ -1821,6 +1828,7 @@ def load_rdt_model(
     dtype: torch.dtype | None = None,
     tracer: LoopTracer | None = None,
     attach_live_l0: bool = True,
+    merge_lora_on_load: bool = True,
 ) -> ObservableRDTModel:
     """Load an ObservableRDTModel from a local directory or HuggingFace Hub repo ID."""
     p = Path(model_path_or_repo)
@@ -1864,6 +1872,8 @@ def load_rdt_model(
         from peft import PeftModel  # type: ignore[import-not-found]
 
         base_model = PeftModel.from_pretrained(base_model, p / "lora_adapter")
+        if merge_lora_on_load:
+            base_model = base_model.merge_and_unload()
 
     rdt_raw = dict(manifest["rdt_config"])
     valid_fields = set(ObservableRDTConfig.__dataclass_fields__.keys())

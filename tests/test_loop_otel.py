@@ -58,12 +58,117 @@ class _TinyCausalLM(nn.Module):
 
 
 def test_zero_private_imports() -> None:
-    for py_file in REPO_ROOT.rglob("*.py"):
-        if py_file.name == "test_loop_otel.py":
+    forbidden_terms = (
+        "import minirsi",
+        "from minirsi",
+        "minirsi",
+        "fly-blt",
+        "fly_blt",
+        "kenyon",
+        "delta-moe",
+        "delta_moe",
+        "upea",
+        "tripartite memory",
+        "neural circuit ontology",
+        "g-hat",
+        "g_hat",
+        "graph fibration",
+        "platonic sr",
+        "clean-room",
+        "clean_room",
+        "weightspaceprogrammingoverseer",
+    )
+    for fpath in list(REPO_ROOT.rglob("*.py")) + list(REPO_ROOT.rglob("*.md")):
+        if fpath.name == "test_loop_otel.py" or ".git" in fpath.parts:
             continue
-        text = py_file.read_text(encoding="utf-8")
-        assert "import minirsi" not in text
-        assert "from minirsi" not in text
+        lower = fpath.read_text(encoding="utf-8").lower()
+        for term in forbidden_terms:
+            assert term not in lower, f"Private IP term '{term}' leaked into public file {fpath}"
+
+
+def test_fp32_faithfulness_bf16_nonnegative_kl() -> None:
+    """Verify BF16 loop states never produce negative KL jitter in measure_causal_faithfulness."""
+    torch.manual_seed(11)
+    base = _TinyCausalLM(vocab_size=128, hidden_size=32, num_layers=6).to(dtype=torch.bfloat16)
+    interp = SimCoTSubspaceInterpreter(hidden_size=32, vocab_size=128, subspace_rank=8, decoder_dim=16, max_loops=3).to(
+        dtype=torch.bfloat16
+    )
+    model = ObservableRDTModel(
+        base_model=base,
+        config=ObservableRDTConfig(prelude_end=2, loop_end=4, max_loops=3, min_loops_inference=3),
+        thought_interpreter=interp,
+    )
+    ids = torch.tensor([[1, 2, 3, 4, 5]], dtype=torch.long)
+    rep = model.audit_causal_faithfulness(ids, max_loops=3, perturbation_scale=1e-4, audit_all_loops=True)
+    assert isinstance(rep, MultiLoopFaithfulnessReport)
+    for r in rep.per_loop:
+        assert r.interpreter_shift >= 0.0
+        assert r.downstream_logit_kl >= 0.0
+        assert r.orthogonal_downstream_kl >= 0.0
+        assert r.causal_coupling_score >= 0.0
+
+
+def test_load_rdt_model_merge_lora_on_load_flag(tmp_path: Path, monkeypatch: object) -> None:
+    """Verify load_rdt_model honors merge_lora_on_load=True vs False cleanly with identical logits."""
+    import json
+
+    from loop_otel import load_rdt_model
+
+    base_a = _TinyCausalLM(vocab_size=32, hidden_size=16, num_layers=4)
+    base_b = _TinyCausalLM(vocab_size=32, hidden_size=16, num_layers=4)
+    base_b.load_state_dict(base_a.state_dict())
+
+    (tmp_path / "lora_adapter").mkdir()
+    ref_cfg = ObservableRDTConfig(prelude_end=1, loop_end=3, max_loops=3, min_loops_inference=1)
+    ref_model = ObservableRDTModel(base_model=base_a, config=ref_cfg)
+    loop_sd: dict[str, object] = {"halt_head": ref_model.halt_head.state_dict()}
+    if ref_model.damper is not None:
+        loop_sd["damper"] = ref_model.damper.state_dict()
+    if ref_model.refiner is not None:
+        loop_sd["refiner"] = ref_model.refiner.state_dict()
+    if ref_model.neuromodulator is not None:
+        loop_sd["neuromodulator"] = ref_model.neuromodulator.state_dict()
+    torch.save(loop_sd, tmp_path / "loop_modules.pt")
+    manifest = {
+        "base_model_id": "tiny-mock",
+        "hidden_size": 16,
+        "has_lora_adapter": True,
+        "rdt_config": {"prelude_end": 1, "loop_end": 3, "max_loops": 3, "min_loops_inference": 1},
+    }
+    (tmp_path / "rdt_config.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    merged_calls: list[bool] = []
+
+    class _FakePeft(nn.Module):
+        def __init__(self, inner: nn.Module) -> None:
+            super().__init__()
+            self.inner = inner
+            self.config = inner.config
+            self.embed_tokens = inner.embed_tokens
+            self.layers = inner.layers
+            self.norm = inner.norm
+            self.lm_head = inner.lm_head
+
+        def merge_and_unload(self) -> nn.Module:
+            merged_calls.append(True)
+            return self.inner
+
+        @classmethod
+        def from_pretrained(cls, inner: nn.Module, _path: object) -> _FakePeft:
+            return cls(inner)
+
+    fake_peft_mod = SimpleNamespace(PeftModel=_FakePeft)
+    monkeypatch.setitem(sys.modules, "peft", fake_peft_mod)  # type: ignore[attr-defined]
+
+    m_merged = load_rdt_model(tmp_path, base_model=base_a, device="cpu", merge_lora_on_load=True)
+    m_unmerged = load_rdt_model(tmp_path, base_model=base_b, device="cpu", merge_lora_on_load=False)
+    assert len(merged_calls) == 1
+    assert isinstance(m_merged.base_model, _TinyCausalLM)
+    assert isinstance(m_unmerged.base_model, _FakePeft)
+    ids = torch.tensor([[1, 2, 3]], dtype=torch.long)
+    out_m = m_merged(ids, max_loops_override=2, adaptive_halting=False)
+    out_u = m_unmerged(ids, max_loops_override=2, adaptive_halting=False)
+    assert torch.allclose(out_m.logits, out_u.logits, atol=1e-6)
 
 
 def test_span_exporters_subscribers_and_policies(tmp_path: Path) -> None:

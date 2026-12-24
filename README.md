@@ -22,12 +22,18 @@ loop.inference                    (loop.loops_executed, loop.policy_decision, l0
 
 ---
 
-## Companion Models & Observatory Space
+## Companion Models, Papers & Observatory Space
 
-- **Looped Model:** `Modzybear/Qwen3-4B-RDT-Looped-v1` (Apache-2.0, native BF16)
+- **Looped Model:** `Modzybear/Qwen3-4B-RDT-Looped-v1` (Apache-2.0, native BF16; supports `merge_lora_on_load=True` for ~2× faster T4/L4 decode)
 - **Single-Pass Compiled Sibling:** `Modzybear/Qwen3-4B-RDT-Flash-v1` (drop-in `transformers` / `vLLM` / `Ollama`)
 - **Interactive Demo Space:** `Modzybear/Qwen3-4B-RDT-Observatory`
-- **Technical Write-Up:** [docs/glass_box_rdt_whitepaper.md](docs/glass_box_rdt_whitepaper.md)
+- **Whitepaper #1 (Safety, Observability & Policy):** [docs/glass_box_rdt_whitepaper.md](docs/glass_box_rdt_whitepaper.md) — *Glass-Box Recurrent-Depth Transformers: OpenTelemetry Observability, Adversarial Faithfulness Auditing, and Pre-Emission Safety Invariants*
+- **Technical Note #2 (30B MoE Scaling & Adaptive Governance):** [docs/router_entropy_epistemic_governor_30b.md](docs/router_entropy_epistemic_governor_30b.md) — *Internal Router Entropy H(p) as an Epistemic Friction Governor in Looped 30B MoEs*
+
+### Reader Guide
+- **AI Policy & Safety Reviewers:** Start with Whitepaper #1 Sections 1, 4, and 6 (falsifiable red-team ROC-AUC, pre-emission `L0 CONFLICT_HALT`, and why open telemetry beats blanket bans on iterative refinement).
+- **ML Systems & Inference Engineers:** See Technical Note #2 (head-to-head 128-expert `H(p)` vs. logit-entropy adaptive halting, boundary Super-Expert anatomy, and `merge_lora_on_load=True` latency benchmarks).
+- **SDK Integrators:** Use the Quickstart and Custom Governance plugin templates below.
 
 ---
 
@@ -73,6 +79,7 @@ model = load_rdt_model(
     device="cuda",
     dtype=torch.bfloat16,
     tracer=tracer,
+    merge_lora_on_load=True,  # Merges LoRA adapters into base linear weights for fast inference
 )
 
 inputs = tokenizer("If all red widgets are heavy and X is red, is X heavy?", return_tensors="pt").to("cuda")

@@ -100,6 +100,7 @@ class _ObservatoryRuntime:
             dtype=load_dtype,
             tracer=self.tracer,
             attach_live_l0=True,
+            merge_lora_on_load=True,
         )
         gpu_name = torch.cuda.get_device_name(0)
         prec_label = "Native BF16" if use_bf16 else "Native FP16 (T4 Tensor Cores)"

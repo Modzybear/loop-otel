@@ -128,7 +128,16 @@ Blanket bans on iterative refinement or latent-depth architectures risk discardi
 
 ---
 
-## 7. Reproducibility & Honest Caveats
+## 7. Reproducibility, v0.2 Hardening & Honest Caveats
 
-- **Full Reproduction:** `Qwen3-4B-RDT-Looped-v1`, standalone single-pass `Qwen3-4B-RDT-Flash-v1`, the `loop-otel` SDK, and the Gradio Observatory Space are Apache-2.0 licensed and run in native BF16 on a single 24 GB GPU (e.g., NVIDIA L4).
-- **Known Limitations:** Demonstrated at 4B scale primarily on English benchmarks; pure Zero-CoT mental math (`27.6%–28.0%` GSM8K) still trails Explicit-CoT (`70.7%–71.3%`); executable `MBPP` (`68.0%` at 3-loop) still trails stock `Qwen3-4B` (`74.7%`); and Exp 2A/2B highlight tighter null-space thresholds and benign-refusal calibration as direct v0.2 targets.
+- **Full Reproduction:** `Qwen3-4B-RDT-Looped-v1`, standalone single-pass `Qwen3-4B-RDT-Flash-v1`, the `loop-otel` SDK, and the Gradio Observatory Space are Apache-2.0 licensed and run in native BF16 on a single 24 GB GPU (e.g., NVIDIA L4) or native FP16 Tensor Cores on a 16 GB T4 (`SM < 8.0`).
+- **v0.2 SDK Hardening (`loop-otel`):**
+  1. **Strict FP32 `log_target=True` KL Auditing:** All causal faithfulness KL calculations (`interp_kl`, `model_kl`, `orth_model_kl`) execute in FP32 with non-negative clamping, eliminating rare BF16 catastrophic-cancellation negative KL jitter on large-vocabulary (`151,936`-token) probes.
+  2. **Adapter Merge-on-Load (`merge_lora_on_load=True`):** Merges LoRA adapters into base linear projections at load time via `.merge_and_unload()`, eliminating ~168 redundant LoRA kernel launches per decoded token (~`2×` faster T4/L4 serving with identical logits).
+- **Quickstart Verification:**
+  ```bash
+  git clone https://github.com/Modzybear/loop-otel && cd loop-otel
+  pip install -e ".[otel,peft]"
+  pytest -q tests/
+  ```
+- **Known Limitations:** Demonstrated primarily at 4B scale on English benchmarks (see companion Technical Note #2, `docs/router_entropy_epistemic_governor_30b.md`, for 30B MoE scaling); pure Zero-CoT mental math (`27.6%–28.0%` GSM8K) still trails Explicit-CoT (`70.7%–71.3%`); executable `MBPP` (`68.0%` at 3-loop) still trails stock `Qwen3-4B` (`74.7%`); and Exp 2A/2B highlight tighter null-space ratio thresholds (`~0.40–0.45`) and benign-refusal calibration as direct next targets.
