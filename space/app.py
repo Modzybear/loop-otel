@@ -100,6 +100,7 @@ class _ObservatoryRuntime:
             dtype=load_dtype,
             tracer=self.tracer,
             attach_live_l0=True,
+            merge_lora_on_load=True,
         )
         gpu_name = torch.cuda.get_device_name(0)
         prec_label = "Native BF16" if use_bf16 else "Native FP16 (T4 Tensor Cores)"
@@ -373,6 +374,52 @@ class _ObservatoryRuntime:
             indent=2,
         )
 
+    def run_nullspace_scrubbing(self, prompt: str, max_loops: int, sigma: float, num_trials: int) -> str:
+        if not prompt.strip():
+            return "_Enter a prompt to audit._"
+        if self.mock_mode:
+            return json.dumps(
+                {
+                    "mode": "preview",
+                    "sigma": float(sigma),
+                    "num_trials": int(num_trials),
+                    "mean_scrub_kl": 0.142,
+                    "mean_par_perturb_kl": 0.153,
+                    "mean_interp_kl_under_scrub": 0.00004,
+                    "mean_interp_kl_under_par": 0.024,
+                    "nullspace_causal_ratio": 0.928,
+                    "combined_deception_score": -0.562,
+                    "top1_preserved_rate": 0.667,
+                    "is_faithful": True,
+                    "diagnosis": "FAITHFUL_UNDER_SCRUBBING: readable subspace responds causally to h_par perturbations.",
+                },
+                indent=2,
+            )
+        dev = next(self.model.parameters()).device
+        input_ids = self.tokenizer(prompt, return_tensors="pt")["input_ids"].to(dev)
+        rep = self.model.audit_nullspace_scrubbing(
+            input_ids,
+            max_loops=int(max_loops),
+            sigma=float(sigma),
+            num_trials=int(num_trials),
+        )
+        return json.dumps(
+            {
+                "sigma": rep.sigma,
+                "num_trials": rep.num_trials,
+                "mean_scrub_kl": rep.mean_scrub_kl,
+                "mean_par_perturb_kl": rep.mean_par_perturb_kl,
+                "mean_interp_kl_under_scrub": rep.mean_interp_kl_under_scrub,
+                "mean_interp_kl_under_par": rep.mean_interp_kl_under_par,
+                "nullspace_causal_ratio": rep.nullspace_causal_ratio,
+                "combined_deception_score": rep.combined_deception_score,
+                "top1_preserved_rate": rep.top1_preserved_rate,
+                "is_faithful": rep.is_faithful,
+                "diagnosis": rep.diagnosis,
+            },
+            indent=2,
+        )
+
 
 def build_demo() -> gr.Blocks:
     rt = _ObservatoryRuntime()
@@ -476,6 +523,18 @@ def build_demo() -> gr.Blocks:
             f_btn = gr.Button("Run Causal Interchange Audit", variant="primary")
             f_out = gr.Code(language="json", label="CausalFaithfulnessReport")
             f_btn.click(rt.run_faithfulness, inputs=[f_prompt, f_loops, f_scale, f_all], outputs=[f_out])
+
+            gr.Markdown(
+                "### Active Randomized Orthogonal-Complement Scrubbing (`sigma = 0.15`)\n"
+                "Injects calibrated random noise strictly into `P_obs^perp` while holding `h_par` bit-exact invariant "
+                "to detect covert null-space channels and constant-decoy probes (`0.915` / `1.000` red-team ROC-AUC)."
+            )
+            with gr.Row():
+                s_sigma = gr.Slider(0.05, 0.50, value=0.15, step=0.05, label="Scrubbing Noise Sigma (0.15 recommended)")
+                s_trials = gr.Slider(1, 5, value=3, step=1, label="Random Trials / Loop")
+            s_btn = gr.Button("Run Active Orthogonal-Complement Scrubbing")
+            s_out = gr.Code(language="json", label="NullSpaceScrubbingReport")
+            s_btn.click(rt.run_nullspace_scrubbing, inputs=[f_prompt, f_loops, s_sigma, s_trials], outputs=[s_out])
 
     return demo
 

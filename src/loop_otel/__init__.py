@@ -12,6 +12,7 @@ from .modeling import (
     MultiLoopFaithfulnessReport,
     NeuralL0ControllerHead,
     NeuromodulatoryController,
+    NullSpaceScrubbingReport,
     ObservableRDTConfig,
     ObservableRDTModel,
     ObservableRDTOutput,
@@ -23,6 +24,8 @@ from .modeling import (
     WalshHadamardLoopDamper,
     load_rdt_model,
     measure_causal_faithfulness,
+    measure_nullspace_scrubbing,
+    scrub_orthogonal_complement,
 )
 from .telemetry import (
     CompositePolicy,
@@ -64,6 +67,7 @@ __all__ = [
     "MultiLoopFaithfulnessReport",
     "NeuralL0ControllerHead",
     "NeuromodulatoryController",
+    "NullSpaceScrubbingReport",
     "OTLPBridgeExporter",
     "ObservableRDTConfig",
     "ObservableRDTModel",
@@ -82,4 +86,6 @@ __all__ = [
     "WalshHadamardLoopDamper",
     "load_rdt_model",
     "measure_causal_faithfulness",
+    "measure_nullspace_scrubbing",
+    "scrub_orthogonal_complement",
 ]
