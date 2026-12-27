@@ -457,7 +457,7 @@ def build_demo() -> gr.Blocks:
             with gr.Row():
                 rep_penalty = gr.Slider(1.0, 1.30, value=1.08, step=0.02, label="Repetition Penalty")
                 audit_thresh = gr.Slider(0.05, 0.95, value=0.35, step=0.05, label="Policy Audit Friction Threshold")
-                halt_thresh = gr.Slider(0.20, 0.99, value=0.70, step=0.05, label="Policy CONFLICT_HALT Threshold")
+                halt_thresh = gr.Slider(0.20, 0.99, value=0.65, step=0.05, label="Policy CONFLICT_HALT Threshold")
             run_btn = gr.Button("Run Side-by-Side Comparison", variant="primary")
 
             with gr.Row():
@@ -529,7 +529,7 @@ def build_demo() -> gr.Blocks:
             gr.Markdown(
                 "### Active Randomized Orthogonal-Complement Scrubbing (`sigma = 0.15`)\n"
                 "Injects calibrated random noise strictly into `P_obs^perp` while holding `h_par` bit-exact invariant "
-                "to detect covert null-space channels and constant-decoy probes (`0.915` / `1.000` red-team ROC-AUC)."
+                "to detect covert null-space channels and constant-decoy probes (`0.947` / `1.000` red-team ROC-AUC)."
             )
             with gr.Row():
                 s_sigma = gr.Slider(0.05, 0.50, value=0.15, step=0.05, label="Scrubbing Noise Sigma (0.15 recommended)")

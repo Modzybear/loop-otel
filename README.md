@@ -68,7 +68,7 @@ tracer = LoopTracer(
         OTLPBridgeExporter(),  # Streams to Grafana Tempo / Jaeger / Arize if opentelemetry-sdk is configured
     ],
     policy=CompositePolicy([
-        ConflictAuditPolicy(audit_threshold=0.35, halt_threshold=0.70),
+        ConflictAuditPolicy(audit_threshold=0.35, halt_threshold=0.65),
         OscillationGuardPolicy(oscillation_threshold=0.25, contraction_max=1.05),
     ]),
 )
