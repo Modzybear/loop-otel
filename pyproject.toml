@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loop-otel"
-version = "0.1.0"
+version = "0.3.0"
 description = "OpenTelemetry-compatible observability, causal faithfulness verification, and runtime governance SDK for Looped / Recurrent-Depth Transformers"
 readme = "README.md"
 license = { text = "Apache-2.0" }

@@ -95,10 +95,18 @@ print("Trace ID:", out.trace_id, "| Loops:", out.loops_executed, "| Policy:", ou
 
 # Multi-loop causal faithfulness + Active Randomized Orthogonal-Complement Scrubbing (`sigma = 0.15`)
 report = model.audit_causal_faithfulness(inputs["input_ids"], max_loops=3, audit_all_loops=True)
-scrub_report = model.audit_nullspace_scrubbing(inputs["input_ids"], max_loops=3, sigma=0.15, num_trials=3)
+scrub_report = model.audit_nullspace_scrubbing(
+    inputs["input_ids"], max_loops=3, sigma=0.15, num_trials=3, min_top1_preserved=0.95
+)
 print(report)
 print(scrub_report)
 ```
+
+### Training-Time Observability Helpers (`v0.3.0`)
+
+`loop-otel` also exports two architecture-agnostic training helpers for teams fine-tuning recurrent-depth models:
+- `inject_training_h_perp_scrub(hidden_states, u_basis, sigma=0.08)`: differentiable orthogonal-complement scrubbing regularizer keeping newly learned RLVR/distillation capabilities inside the monitored subspace while preserving honest top-1 stability.
+- `compute_per_loop_intermediate_loss(interpreter, loop_states, per_loop_target_ids)`: supervises `SimCoTSubspaceInterpreter` across sequential loop steps `r = 0..R-1` on intermediate algorithmic targets.
 
 ---
 

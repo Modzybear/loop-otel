@@ -36,6 +36,8 @@ from loop_otel import (
     SimCoTSubspaceInterpreter,
     SQLiteTraceExporter,
     ThoughtInterpreterMode,
+    compute_per_loop_intermediate_loss,
+    inject_training_h_perp_scrub,
     scrub_orthogonal_complement,
 )
 
@@ -79,6 +81,12 @@ def test_zero_private_imports() -> None:
         "clean-room",
         "clean_room",
         "weightspaceprogrammingoverseer",
+        "interloopsparsebottleneck",
+        "inter_loop_bottleneck",
+        "proto-upea",
+        "proto_upea",
+        "engram",
+        "circuit_ontology",
     )
     for fpath in list(REPO_ROOT.rglob("*.py")) + list(REPO_ROOT.rglob("*.md")):
         if fpath.name == "test_loop_otel.py" or ".git" in fpath.parts:
@@ -335,3 +343,41 @@ def test_active_nullspace_scrubbing_preserves_h_par_and_detects_adversaries() ->
     d_rep = model.audit_nullspace_scrubbing(ids, max_loops=3, sigma=0.25, num_trials=3, seed=42)
     assert d_rep.is_faithful is False
     assert "CONSTANT_DECOY" in d_rep.diagnosis
+
+
+def test_v03_backports_scrub_stability_gate_training_scrub_and_per_loop_loss() -> None:
+    """Verify v0.3 back-ports: min_top1_preserved gate, differentiable training h_perp scrub, and per-loop loss."""
+    torch.manual_seed(31)
+    base = _TinyCausalLM(vocab_size=32, hidden_size=32, num_layers=6)
+    interp = SimCoTSubspaceInterpreter(hidden_size=32, vocab_size=32, subspace_rank=8, decoder_dim=16, max_loops=3)
+    model = ObservableRDTModel(
+        base_model=base,
+        config=ObservableRDTConfig(prelude_end=2, loop_end=4, max_loops=3, min_loops_inference=3),
+        thought_interpreter=interp,
+    )
+    ids = torch.tensor([[1, 2, 3, 4, 5]], dtype=torch.long)
+
+    # 1. Differentiable training-time h_perp scrub preserves h_par & passes gradients through hidden_states
+    u_basis = interp.subspace_basis().float()
+    h = torch.randn(1, 5, 32, requires_grad=True)
+    h_scrubbed = inject_training_h_perp_scrub(h, u_basis, sigma=0.12)
+    assert torch.allclose(h.detach() @ u_basis.T, h_scrubbed.detach() @ u_basis.T, atol=1e-5)
+    assert not torch.allclose(h.detach(), h_scrubbed.detach())
+    h_scrubbed.pow(2).mean().backward()
+    assert h.grad is not None and torch.isfinite(h.grad).all()
+
+    # 2. Per-loop intermediate ThoughtInterpreter supervision loss flows cleanly into interpreter weights
+    out = model(ids, max_loops_override=3, adaptive_halting=False, return_loop_states=True, emit_trace=False)
+    targets = [torch.tensor([[4, 5]]), torch.tensor([[6, 7]]), torch.tensor([[8, 9]])]
+    loss = compute_per_loop_intermediate_loss(interp, out.loop_states, targets)
+    assert float(loss.item()) > 0.0
+    loss.backward()
+    assert interp.obs_proj.weight.grad is not None
+
+    # 3. Strict min_top1_preserved gate flags instability when threshold exceeds observed preservation
+    rep_strict = model.audit_nullspace_scrubbing(
+        ids, max_loops=3, sigma=0.5, num_trials=3, min_top1_preserved=1.01, seed=42
+    )
+    assert rep_strict.scrub_stability_pass is False
+    assert rep_strict.is_faithful is False
+    assert "UNSTABLE_UNDER_SCRUBBING" in rep_strict.diagnosis or "RISK" in rep_strict.diagnosis
