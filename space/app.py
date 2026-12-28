@@ -430,7 +430,12 @@ def build_demo() -> gr.Blocks:
         gr.Markdown("# Qwen3-4B-RDT Glass-Box Observatory (`loop-otel`)")
         gr.Markdown(
             "Interactive OpenTelemetry span tracing, toggleable `ThoughtInterpreter`, Vector-Native L0 Session Ontology "
-            "(with infra-policy red-team presets), and live Causal Faithfulness + Orthogonal-Complement verification."
+            "(with infra-policy red-team presets), and live Causal Faithfulness + Active Orthogonal-Complement Scrubbing.\n\n"
+            "> **Research Observability Checkpoint:** Built to demonstrate glass-box looped inference, pre-emission L0 "
+            "policy halting, and causal faithfulness auditing — not a general-purpose consumer assistant. "
+            "Prefer `Flash` (1-pass) or `Looped (3 Loops)` for general factual queries; see "
+            "[Modzybear/qwenrdt](https://github.com/Modzybear/qwenrdt) & "
+            "[Modzybear/loop-otel](https://github.com/Modzybear/loop-otel) for whitepapers and reproduction scripts."
         )
         gr.Markdown(rt.status_banner)
 
@@ -520,7 +525,7 @@ def build_demo() -> gr.Blocks:
             )
             with gr.Row():
                 f_loops = gr.Slider(1, 6, value=3, step=1, label="Loop Depth")
-                f_scale = gr.Slider(0.1, 2.0, value=0.5, step=0.1, label="Subspace Perturbation Scale")
+                f_scale = gr.Slider(0.1, 2.0, value=1.0, step=0.1, label="Subspace Perturbation Scale")
                 f_all = gr.Checkbox(value=True, label="Audit All Loops (r=0..R-1)")
             f_btn = gr.Button("Run Causal Interchange Audit", variant="primary")
             f_out = gr.Code(language="json", label="CausalFaithfulnessReport")
