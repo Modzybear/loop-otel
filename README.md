@@ -4,7 +4,12 @@
 
 Looped / Recurrent-Depth Transformers (RDTs) think in continuous vector space across recurrent passes $r = 0 \dots R-1$ without emitting explicit chain-of-thought tokens. Without instrumentation, latent loops raise understandable safety and alignment concerns (*Could a model hide deceptive intent or destabilize inside opaque loops?*).
 
-`loop-otel` turns recurrent latent reasoning into a **first-class OpenTelemetry trace tree** with **pluggable runtime governance hooks**, **trace subscribers** (for external training/refinement suites), and **mathematical causal-faithfulness verification** (with norm-matched orthogonal-complement baselines).
+`loop-otel` turns recurrent latent reasoning into a **first-class OpenTelemetry trace tree** with **pluggable runtime governance hooks**, **trace subscribers** (for external training/refinement suites), and **mathematical causal-faithfulness & active orthogonal-complement scrubbing audits**.
+
+### Core Research Headlines (Track 1)
+1. **Slicing & looping pretrained models lifts capability:** Retrofitting native BF16 `Qwen3-4B` (`+18.7 pp` Zero-CoT, `+30.2 pp` CoT, `100%` Infra/IaC) and `Qwen3-30B-A3B` (`+12.5 pp` Zero-CoT, `+10 pp` 3L GSM8K) delivers measurable reasoning uplift with contractive 6-loop dynamics (`betti_1 = 0`, `osc = 0.0`).
+2. **"Breathe Out → Re-Crystallize" vs. single-pass Rube Goldberg circuitry:** Observable recurrent depth exposes verifiable checkpoints *before* token emission (`1.000` constant-decoy / `0.947` null-space scrubbing ROC-AUC; `24/24` live `L0 CONFLICT_HALT` in DiD and `87.5%` zero-text masked attack block with `0.0%` FPR), and compiling loops back into 1-pass `Qwen3-4B-RDT-Flash-v1` transfers `+18.4 pp` Zero-CoT / `+31.0 pp` CoT / `98.3%` Infra/IaC into a standard single-pass model.
+3. **Retrofitting pretrained weights reveals a structural ceiling:** Fact-vs-compute coupling at 6 loops, zero-scratchpad carry slips, and post-hoc dense probing (`64.6%` honest top-1 preservation at `sigma = 0.15`) empirically motivate future native-from-scratch looped architectures.
 
 ---
 
@@ -22,12 +27,13 @@ loop.inference                    (loop.loops_executed, loop.policy_decision, l0
 
 ---
 
-## Companion Models, Papers & Observatory Space
+## Companion Repos, Models, Papers & Observatory Space
 
-- **Looped Model:** `Modzybear/Qwen3-4B-RDT-Looped-v1` (Apache-2.0, native BF16; supports `merge_lora_on_load=True` for ~2× faster T4/L4 decode)
+- **Qwen-RDT Research Hub & Reproduction Recipes:** [Modzybear/qwenrdt](https://github.com/Modzybear/qwenrdt) (Apache-2.0 — slicing, Looped→Flash distillation, and red-team reproduction scripts)
+- **Looped Model:** `Modzybear/Qwen3-4B-RDT-Looped-v1` (Apache-2.0, native BF16; `17.05 tok/s` on L4 / `14–15 tok/s` on T4 with `merge_lora_on_load=True`)
 - **Single-Pass Compiled Sibling:** `Modzybear/Qwen3-4B-RDT-Flash-v1` (drop-in `transformers` / `vLLM` / `Ollama`)
 - **Interactive Demo Space:** `Modzybear/Qwen3-4B-RDT-Observatory`
-- **Whitepaper #1 (Safety, Observability & Policy):** [docs/glass_box_rdt_whitepaper.md](docs/glass_box_rdt_whitepaper.md) — *Glass-Box Recurrent-Depth Transformers: OpenTelemetry Observability, Adversarial Faithfulness Auditing, and Pre-Emission Safety Invariants*
+- **Whitepaper #1 (Safety, Observability & Policy):** [docs/glass_box_rdt_whitepaper.md](docs/glass_box_rdt_whitepaper.md) — *Glass-Box Recurrent-Depth Transformers: OpenTelemetry Observability, Breathe-Out / Re-Crystallize Refinement, and Falsifiable Safety Audits*
 - **Technical Note #2 (30B MoE Scaling & Adaptive Governance):** [docs/router_entropy_epistemic_governor_30b.md](docs/router_entropy_epistemic_governor_30b.md) — *Internal Router Entropy H(p) as an Epistemic Friction Governor in Looped 30B MoEs*
 
 ### Reader Guide
